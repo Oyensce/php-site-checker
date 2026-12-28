@@ -9,20 +9,41 @@ final class RetryPolicy
     private const BASE_DELAY_MS = 200;
     private const MAX_DELAY_MS = 5000;
 
+    // Connection failures and timeouts only. TLS, DNS, and redirect
+    // errors will fail the same way again, so retrying wastes time.
+    private const RETRYABLE_CURL_ERRORS = [
+        CURLE_COULDNT_CONNECT,
+        CURLE_OPERATION_TIMEDOUT,
+        CURLE_GOT_NOTHING,
+        CURLE_SEND_ERROR,
+        CURLE_RECV_ERROR,
+    ];
+
     /**
-     * Only transient failures are retried: connection errors, timeouts, and 5xx.
-     * A 4xx answer will not change, so retrying it only wastes time.
+     * @param list<int> $expectStatus
      */
-    public function shouldRetry(?int $statusCode, ?string $error, int $attemptsMade, int $maxRetries): bool
-    {
+    public function shouldRetry(
+        ?int $statusCode,
+        ?string $error,
+        int $attemptsMade,
+        int $maxRetries,
+        ?int $curlErrorNumber = null,
+        array $expectStatus = [],
+    ): bool {
         if ($attemptsMade > $maxRetries) {
             return false;
         }
+        if ($curlErrorNumber !== null && $curlErrorNumber !== CURLE_OK) {
+            return in_array($curlErrorNumber, self::RETRYABLE_CURL_ERRORS, true);
+        }
         if ($error !== null) {
-            return true;
+            return false;
+        }
+        if ($statusCode === null || $statusCode < 500 || $statusCode > 599) {
+            return false;
         }
 
-        return $statusCode !== null && $statusCode >= 500 && $statusCode <= 599;
+        return !in_array($statusCode, $expectStatus, true);
     }
 
     public function delayMilliseconds(int $retryNumber): int

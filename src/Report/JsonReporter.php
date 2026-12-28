@@ -13,12 +13,12 @@ final class JsonReporter implements Reporter
     {
         $payload = [
             'results' => array_map(
-                static fn(CheckResult $result): array => $result->toArray(),
+                fn(CheckResult $result): array => $result->toArray($config->showQuery),
                 $results,
             ),
             'summary' => $summary,
         ];
-        $encoded = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        $encoded = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
 
         return ($encoded === false ? '{"results":[],"summary":{}}' : $encoded) . "\n";
     }

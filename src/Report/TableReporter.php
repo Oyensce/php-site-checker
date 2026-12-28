@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Oyensce\SiteChecker\Report;
 
 use Oyensce\SiteChecker\Check\CheckResult;
+use Oyensce\SiteChecker\Config\Config;
 
 final class TableReporter implements Reporter
 {
@@ -19,7 +20,7 @@ final class TableReporter implements Reporter
     public static function resolveColorEnabled(
         bool $isTerminalOutput,
         bool $hasOutputFile,
-        \Oyensce\SiteChecker\Config\Config $config,
+        Config $config,
     ): bool {
         return $isTerminalOutput
             && !$hasOutputFile
@@ -27,7 +28,7 @@ final class TableReporter implements Reporter
             && getenv('NO_COLOR') === false;
     }
 
-    public function render(array $results, array $summary, \Oyensce\SiteChecker\Config\Config $config): string
+    public function render(array $results, array $summary, Config $config): string
     {
         $shouldUseColor = $this->shouldUseColor;
         $lines = [];
@@ -39,15 +40,15 @@ final class TableReporter implements Reporter
             }
             $sslText = $result->sslDaysRemaining === null ? '-' : $result->sslDaysRemaining . 'd';
             $lines[] = implode("\t", [
-                CheckResult::maskUrl($result->url),
+                CheckResult::maskUrl($result->url, $config->showQuery),
                 $statusText,
                 $result->responseTimeMs . ' ms',
-                CheckResult::maskUrl($result->finalUrl),
+                CheckResult::maskUrl($result->finalUrl, $config->showQuery),
                 'ssl:' . $sslText,
                 $result->isSlow ? 'SLOW' : $result->status->value,
             ]);
             if ($result->error !== null) {
-                $lines[] = '  error: ' . $result->error;
+                $lines[] = '  error: ' . CheckResult::cleanText($result->error);
             }
         }
         if (!$config->quiet) {

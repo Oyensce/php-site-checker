@@ -19,13 +19,14 @@ final class JUnitReporter implements Reporter
             $summary['duration_ms'] / 1000,
         );
         foreach ($results as $result) {
-            $testName = $this->escape(CheckResult::maskUrl($result->url));
+            $testName = $this->escape(CheckResult::maskUrl($result->url, $config->showQuery));
             $testTime = sprintf('%.3f', $result->responseTimeMs / 1000);
             if ($result->isSuccess()) {
                 $lines[] = "  <testcase name=\"{$testName}\" time=\"{$testTime}\"/>";
                 continue;
             }
-            $message = $result->error ?? ('HTTP status ' . ($result->statusCode ?? 'none'));
+            $message = $result->failureReason ?? $result->error
+                ?? ('HTTP status ' . ($result->statusCode ?? 'none'));
             if ($result->isSlow) {
                 $message .= ', slow response ' . $result->responseTimeMs . ' ms';
             }
@@ -41,6 +42,9 @@ final class JUnitReporter implements Reporter
 
     private function escape(string $value): string
     {
-        return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+        // XML 1.0 forbids most control characters even when escaped.
+        $value = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', CheckResult::cleanText($value)) ?? $value;
+
+        return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 }

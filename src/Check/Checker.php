@@ -48,7 +48,22 @@ final class Checker
 
         if ($validUrls !== []) {
             $httpResults = $this->httpClient->checkUrls($validUrls, $config);
-            foreach ($httpResults as $position => $result) {
+            foreach ($validUrls as $position => $validUrl) {
+                $result = $httpResults[$position] ?? null;
+                if (!$result instanceof CheckResult || $result->url !== $validUrl) {
+                    // A missing or misaligned result is a failure, never a pass.
+                    $result = new CheckResult(
+                        url: $validUrl,
+                        finalUrl: $validUrl,
+                        statusCode: null,
+                        responseTimeMs: 0,
+                        error: 'Internal error while checking this URL.',
+                        attempts: 0,
+                        sslDaysRemaining: null,
+                        status: CheckStatus::Failed,
+                        isSlow: false,
+                    );
+                }
                 $resultsByIndex[$validIndexes[$position]] = $this->evaluate($result, $config);
             }
         }
@@ -86,8 +101,22 @@ final class Checker
             : $result->statusCode < 400);
         $isSslExpiring = $result->sslDaysRemaining !== null
             && $result->sslDaysRemaining <= $config->sslWarnDays;
-        $isSuccess = $result->error === null && $hasExpectedStatus && !$isSlow && !$isSslExpiring;
+        $isSuccess = $result->error === null && $hasExpectedStatus && !$isSlow && !$isSslExpiring
+            && !$result->isBodyTruncated && $result->failureReason === null;
+        $failureReason = $result->failureReason;
+        if (!$isSuccess && $failureReason === null) {
+            $failureReason = match (true) {
+                $result->error !== null => $result->error,
+                $isSslExpiring => 'SSL certificate expires in ' . $result->sslDaysRemaining . ' days.',
+                $isSlow => 'Slow response ' . $result->responseTimeMs . ' ms.',
+                default => 'HTTP status ' . ($result->statusCode ?? 'none'),
+            };
+        }
 
-        return $result->withEvaluation($isSuccess ? CheckStatus::Ok : CheckStatus::Failed, $isSlow);
+        return $result->withEvaluation(
+            $isSuccess ? CheckStatus::Ok : CheckStatus::Failed,
+            $isSlow,
+            $isSuccess ? null : $failureReason,
+        );
     }
 }
