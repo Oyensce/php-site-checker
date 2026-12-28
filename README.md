@@ -24,7 +24,7 @@ cd php-site-checker
 composer install --no-dev
 ```
 
-With Docker:
+With Docker (the image has not been tested yet):
 
 ```bash
 docker build -t php-site-checker .
