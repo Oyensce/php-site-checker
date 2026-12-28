@@ -26,7 +26,7 @@ use ValueError;
 
 final class Application
 {
-    public const VERSION = '3.1.0';
+    public const VERSION = '3.1.1';
 
     public function __construct(
         private readonly ArgumentParser $argumentParser = new ArgumentParser(),
@@ -38,7 +38,21 @@ final class Application
         private readonly PromptBuilder $promptBuilder = new PromptBuilder(),
         private readonly AnalysisClient $analysisClient = new OpenAiCompatibleClient(),
         private readonly Redactor $redactor = new Redactor(),
+        private readonly ?string $programName = null,
     ) {}
+
+    // Help and errors name the file the user actually ran: the PHAR must
+    // not tell its user to run php bin/site-checker.
+    private function programName(): string
+    {
+        if ($this->programName !== null) {
+            return $this->programName;
+        }
+
+        return class_exists(\Phar::class, false) && \Phar::running(false) !== ''
+            ? 'php site-checker.phar'
+            : 'php bin/site-checker';
+    }
 
     /**
      * @param list<string> $arguments Arguments without the program name.
@@ -84,7 +98,7 @@ final class Application
             if ($inputPath === null && $parsed['sitemapPath'] === null && stream_isatty($stdinStream)) {
                 throw new InvalidArgumentException(
                     'No URL file given. Pass a file path, or pipe URLs in, for example: '
-                    . 'echo https://example.com | php bin/site-checker',
+                    . 'echo https://example.com | ' . $this->programName(),
                 );
             }
             $urls = $parsed['sitemapPath'] !== null
@@ -184,12 +198,14 @@ final class Application
 
     private function helpText(): string
     {
+        $program = $this->programName();
+
         return <<<TEXT
         php-site-checker checks HTTP status and response time for a list of URLs.
 
         Usage:
-          php bin/site-checker [urls.txt] [options]
-          echo https://example.com | php bin/site-checker [options]
+          {$program} [urls.txt] [options]
+          echo https://example.com | {$program} [options]
 
         Input:
           urls.txt            File with one URL per line. Blank lines and # comments are ignored.
@@ -209,7 +225,7 @@ final class Application
           --format=FORMAT     table, json, csv, or junit. Default table.
           --json              Same as --format=json.
           --output=FILE       Write the report to a file instead of stdout.
-          --ssl-warn-days=N   Fail when the SSL certificate has N days or fewer left. Default 30.
+          --ssl-warn-days=N   Fail when the SSL certificate has N days or fewer left. Default 14.
           --sitemap=FILE|URL  Read page URLs from a sitemap.xml file or URL.
           --sitemap-max-urls=N
                               Most URLs to take from a sitemap. Default 5000.

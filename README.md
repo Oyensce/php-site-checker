@@ -98,7 +98,7 @@ Likely cause: the page is missing. Check the URL path.
 | `--format=FORMAT` | table | `table`, `json`, `csv`, or `junit`. |
 | `--json` | off | Same as `--format=json`. |
 | `--output=FILE` | stdout | Write the report to a file. |
-| `--ssl-warn-days=N` | 30 | Fail when the SSL certificate has N days or fewer left. Unknown expiry does not fail. |
+| `--ssl-warn-days=N` | 14 | Fail when the SSL certificate has N days or fewer left. Unknown expiry does not fail. |
 | `--sitemap=FILE\|URL` | none | Read page URLs from a sitemap.xml file or URL. |
 | `--sitemap-max-urls=N` | 5000 | Most URLs to take from a sitemap, up to 50000. |
 | `--show-query` | off | Show query strings in reports. Secret-looking values stay masked. |

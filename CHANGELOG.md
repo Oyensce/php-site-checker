@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.1
+
+- A URL that fails only because its SSL certificate is close to expiry, or because it is slow, now shows the reason in table, JSON, and CSV reports, as JUnit already did.
+- The default `--ssl-warn-days` is now 14, down from 30.
+- Help and error text name the file that was run, so the PHAR no longer says `php bin/site-checker`.
+
 ## 3.1.0
 
 - Fixed results that could vanish or attach to the wrong URL on internal cURL errors.

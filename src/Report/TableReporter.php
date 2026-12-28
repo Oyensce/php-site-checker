@@ -47,8 +47,9 @@ final class TableReporter implements Reporter
                 'ssl:' . $sslText,
                 $result->isSlow ? 'SLOW' : $result->status->value,
             ]);
-            if ($result->error !== null) {
-                $lines[] = '  error: ' . CheckResult::cleanText($result->error);
+            $failureReason = $result->failureReason ?? $result->error;
+            if ($failureReason !== null) {
+                $lines[] = '  error: ' . CheckResult::cleanText($failureReason);
             }
         }
         if (!$config->quiet) {
