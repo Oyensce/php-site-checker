@@ -92,7 +92,7 @@ final class PrivateNetworkGuard
                 return true;
             }
             if (substr($bytes, 0, 12) === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xFF\xFF") {
-                return $this->isPrivateAddress(inet_ntop(AF_INET, substr($bytes, 12)) ?: '');
+                return $this->isPrivateAddress(inet_ntop(substr($bytes, 12)) ?: '');
             }
 
             return false;

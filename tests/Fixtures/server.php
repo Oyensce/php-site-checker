@@ -65,7 +65,7 @@ if ($requestPath === '/head405error') {
 }
 if ($requestPath === '/sitemap.xml') {
     header('Content-Type: application/xml');
-    $host = $_SERVER['HTTP_HOST'] ?? '127.0.0.1';
+    $host = is_string($_SERVER['HTTP_HOST'] ?? null) ? $_SERVER['HTTP_HOST'] : '127.0.0.1';
     echo '<?xml version="1.0" encoding="UTF-8"?>'
         . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
         . "<url><loc>http://{$host}/ok</loc></url>"
@@ -74,7 +74,7 @@ if ($requestPath === '/sitemap.xml') {
 }
 if ($requestPath === '/sitemap-index.xml') {
     header('Content-Type: application/xml');
-    $host = $_SERVER['HTTP_HOST'] ?? '127.0.0.1';
+    $host = is_string($_SERVER['HTTP_HOST'] ?? null) ? $_SERVER['HTTP_HOST'] : '127.0.0.1';
     echo '<?xml version="1.0" encoding="UTF-8"?>'
         . '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
         . "<sitemap><loc>http://{$host}/sitemap.xml</loc></sitemap></sitemapindex>";

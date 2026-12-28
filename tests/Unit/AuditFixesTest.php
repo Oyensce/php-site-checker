@@ -122,6 +122,7 @@ final class AuditFixesTest extends TestCase
         );
         $decoded = json_decode($json, true);
         self::assertIsArray($decoded);
+        self::assertIsArray($decoded['results']);
         self::assertCount(1, $decoded['results']);
     }
 
@@ -211,8 +212,7 @@ final class AuditFixesTest extends TestCase
     public function testCertificateInspectorUtcAndNotYetValid(): void
     {
         $inspector = new CertificateInspector();
-        $now = strtotime('2026-01-01 00:00:00 UTC');
-        self::assertIsInt($now);
+        $now = (int) strtotime('2026-01-01 00:00:00 UTC');
         $info = $inspector->inspect(
             [['Start date' => 'Dec  1 00:00:00 2025 GMT', 'Expire date' => 'Jan 31 00:00:00 2026 GMT']],
             'https://example.com/',

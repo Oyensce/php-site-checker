@@ -29,18 +29,36 @@ final readonly class CheckResult
     public function withEvaluation(CheckStatus $status, bool $isSlow, ?string $failureReason = null): self
     {
         return new self(
-            $this->url, $this->finalUrl, $this->statusCode, $this->responseTimeMs,
-            $this->error, $this->attempts, $this->sslDaysRemaining, $status, $isSlow,
-            $this->curlErrorNumber, $this->isBodyTruncated, $failureReason ?? $this->failureReason,
+            $this->url,
+            $this->finalUrl,
+            $this->statusCode,
+            $this->responseTimeMs,
+            $this->error,
+            $this->attempts,
+            $this->sslDaysRemaining,
+            $status,
+            $isSlow,
+            $this->curlErrorNumber,
+            $this->isBodyTruncated,
+            $failureReason ?? $this->failureReason,
         );
     }
 
     public function withAttempts(int $attempts): self
     {
         return new self(
-            $this->url, $this->finalUrl, $this->statusCode, $this->responseTimeMs,
-            $this->error, $attempts, $this->sslDaysRemaining, $this->status, $this->isSlow,
-            $this->curlErrorNumber, $this->isBodyTruncated, $this->failureReason,
+            $this->url,
+            $this->finalUrl,
+            $this->statusCode,
+            $this->responseTimeMs,
+            $this->error,
+            $attempts,
+            $this->sslDaysRemaining,
+            $this->status,
+            $this->isSlow,
+            $this->curlErrorNumber,
+            $this->isBodyTruncated,
+            $this->failureReason,
         );
     }
 

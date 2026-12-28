@@ -25,24 +25,10 @@ final class CurlMultiClient implements HttpClient
 
     public function checkUrls(array $urls, Config $config): array
     {
-        /** @var array<int, array{url: string, currentUrl: string, method: string, redirectsLeft: int,
-         *      retryAttempts: int, requestCount: int, totalTimeMs: int, sslDaysRemaining: ?int,
-         *      isCertificateNotYetValid: bool, hasUsedHeadFallback: bool, redirectsFollowed: int}> $states */
+        /** @var array<int, CheckState> $states */
         $states = [];
         foreach ($urls as $index => $url) {
-            $states[$index] = [
-                'url' => $url,
-                'currentUrl' => $url,
-                'method' => $config->method,
-                'redirectsLeft' => $config->maxRedirects,
-                'redirectsFollowed' => 0,
-                'retryAttempts' => 0,
-                'requestCount' => 0,
-                'totalTimeMs' => 0,
-                'sslDaysRemaining' => null,
-                'isCertificateNotYetValid' => false,
-                'hasUsedHeadFallback' => false,
-            ];
+            $states[$index] = new CheckState($url, $config->method, $config->maxRedirects);
         }
         /** @var array<int, CheckResult> $resultsByIndex */
         $resultsByIndex = [];
@@ -59,22 +45,22 @@ final class CurlMultiClient implements HttpClient
             foreach ($pendingIndexes as $index) {
                 // Every URL gets exactly one result, even on internal failure.
                 $result = $roundResults[$index] ?? $this->internalFailureResult($states[$index]);
-                $states[$index]['requestCount']++;
-                $states[$index]['totalTimeMs'] += $result->responseTimeMs;
+                $states[$index]->requestCount++;
+                $states[$index]->totalTimeMs += $result->responseTimeMs;
                 if ($result->sslDaysRemaining !== null) {
-                    $states[$index]['sslDaysRemaining'] = $result->sslDaysRemaining;
+                    $states[$index]->sslDaysRemaining = $result->sslDaysRemaining;
                 }
                 if ($result->failureReason === 'SSL certificate is not valid yet.') {
-                    $states[$index]['isCertificateNotYetValid'] = true;
+                    $states[$index]->isCertificateNotYetValid = true;
                 }
 
                 $redirectUrl = $this->redirectTarget($result, $states[$index]);
                 if ($redirectUrl !== null) {
-                    $states[$index]['currentUrl'] = $redirectUrl;
-                    $states[$index]['redirectsLeft']--;
-                    $states[$index]['redirectsFollowed']++;
+                    $states[$index]->currentUrl = $redirectUrl;
+                    $states[$index]->redirectsLeft--;
+                    $states[$index]->redirectsFollowed++;
                     if ($result->statusCode === 303) {
-                        $states[$index]['method'] = 'GET';
+                        $states[$index]->method = 'GET';
                     }
                     $nextPendingIndexes[] = $index;
                     continue;
@@ -82,31 +68,31 @@ final class CurlMultiClient implements HttpClient
 
                 // Some servers refuse HEAD but answer GET. The fallback is
                 // free: it uses no retry quota and adds no delay.
-                if ($states[$index]['method'] === 'HEAD'
+                if ($states[$index]->method === 'HEAD'
                     && $result->statusCode === 405
-                    && !$states[$index]['hasUsedHeadFallback']) {
-                    $states[$index]['method'] = 'GET';
-                    $states[$index]['hasUsedHeadFallback'] = true;
+                    && !$states[$index]->hasUsedHeadFallback) {
+                    $states[$index]->method = 'GET';
+                    $states[$index]->hasUsedHeadFallback = true;
                     $nextPendingIndexes[] = $index;
                     continue;
                 }
 
-                $states[$index]['retryAttempts']++;
+                $states[$index]->retryAttempts++;
                 if ($this->retryPolicy->shouldRetry(
                     $result->statusCode,
                     $result->error,
-                    $states[$index]['retryAttempts'],
+                    $states[$index]->retryAttempts,
                     $config->retries,
                     $result->curlErrorNumber,
                     $config->expectStatus,
                 )) {
                     // A retry starts again from the first URL.
-                    $states[$index]['currentUrl'] = $states[$index]['url'];
+                    $states[$index]->currentUrl = $states[$index]->url;
                     // Keep GET after a HEAD fallback; asking HEAD again only repeats the 405.
-                    $states[$index]['method'] = $states[$index]['hasUsedHeadFallback'] ? 'GET' : $config->method;
-                    $states[$index]['redirectsLeft'] = $config->maxRedirects;
-                    $states[$index]['redirectsFollowed'] = 0;
-                    $states[$index]['totalTimeMs'] = 0;
+                    $states[$index]->method = $states[$index]->hasUsedHeadFallback ? 'GET' : $config->method;
+                    $states[$index]->redirectsLeft = $config->maxRedirects;
+                    $states[$index]->redirectsFollowed = 0;
+                    $states[$index]->totalTimeMs = 0;
                     $nextPendingIndexes[] = $index;
                     $shouldDelayNextRound = true;
                     continue;
@@ -124,15 +110,13 @@ final class CurlMultiClient implements HttpClient
     }
 
     /**
-     * @param array{url: string, currentUrl: string, method: string, redirectsLeft: int,
-     *      retryAttempts: int, requestCount: int, totalTimeMs: int, sslDaysRemaining: ?int,
-     *      isCertificateNotYetValid: bool, hasUsedHeadFallback: bool, redirectsFollowed: int} $state
+     * @param CheckState $state
      */
-    private function redirectTarget(CheckResult $result, array $state): ?string
+    private function redirectTarget(CheckResult $result, CheckState $state): ?string
     {
         if ($result->statusCode === null
             || !in_array($result->statusCode, [301, 302, 303, 307, 308], true)
-            || $state['redirectsLeft'] <= 0
+            || $state->redirectsLeft <= 0
             || $result->failureReason === null
             || !str_starts_with($result->failureReason, 'redirect:')) {
             return null;
@@ -142,30 +126,28 @@ final class CurlMultiClient implements HttpClient
     }
 
     /**
-     * @param array{url: string, currentUrl: string, method: string, redirectsLeft: int,
-     *      retryAttempts: int, requestCount: int, totalTimeMs: int, sslDaysRemaining: ?int,
-     *      isCertificateNotYetValid: bool, hasUsedHeadFallback: bool, redirectsFollowed: int} $state
+     * @param CheckState $state
      */
-    private function finishResult(CheckResult $result, array $state): CheckResult
+    private function finishResult(CheckResult $result, CheckState $state): CheckResult
     {
         $failureReason = $result->failureReason;
         if ($failureReason !== null && str_starts_with($failureReason, 'redirect:')) {
-            $failureReason = $state['redirectsFollowed'] > 0 && $state['redirectsLeft'] <= 0
+            $failureReason = $state->redirectsFollowed > 0 && $state->redirectsLeft <= 0
                 ? 'Too many redirects.'
                 : null;
         }
-        if ($state['isCertificateNotYetValid']) {
+        if ($state->isCertificateNotYetValid) {
             $failureReason = 'SSL certificate is not valid yet.';
         }
 
         return new CheckResult(
-            url: $state['url'],
+            url: $state->url,
             finalUrl: $result->finalUrl,
             statusCode: $result->statusCode,
-            responseTimeMs: $state['totalTimeMs'],
+            responseTimeMs: $state->totalTimeMs,
             error: $result->error ?? ($failureReason === 'Too many redirects.' ? $failureReason : null),
-            attempts: $state['requestCount'],
-            sslDaysRemaining: $result->sslDaysRemaining ?? $state['sslDaysRemaining'],
+            attempts: $state->requestCount,
+            sslDaysRemaining: $result->sslDaysRemaining ?? $state->sslDaysRemaining,
             status: CheckStatus::Failed,
             isSlow: false,
             curlErrorNumber: $result->curlErrorNumber,
@@ -175,15 +157,13 @@ final class CurlMultiClient implements HttpClient
     }
 
     /**
-     * @param array{url: string, currentUrl: string, method: string, redirectsLeft: int,
-     *      retryAttempts: int, requestCount: int, totalTimeMs: int, sslDaysRemaining: ?int,
-     *      isCertificateNotYetValid: bool, hasUsedHeadFallback: bool, redirectsFollowed: int} $state
+     * @param CheckState $state
      */
-    private function internalFailureResult(array $state): CheckResult
+    private function internalFailureResult(CheckState $state): CheckResult
     {
         return new CheckResult(
-            url: $state['url'],
-            finalUrl: $state['currentUrl'],
+            url: $state->url,
+            finalUrl: $state->currentUrl,
             statusCode: null,
             responseTimeMs: 0,
             error: 'Internal error while checking this URL.',
@@ -195,9 +175,7 @@ final class CurlMultiClient implements HttpClient
     }
 
     /**
-     * @param array<int, array{url: string, currentUrl: string, method: string, redirectsLeft: int,
-     *      retryAttempts: int, requestCount: int, totalTimeMs: int, sslDaysRemaining: ?int,
-     *      isCertificateNotYetValid: bool, hasUsedHeadFallback: bool, redirectsFollowed: int}> $states
+     * @param array<int, CheckState> $states
      * @param list<int> $indexes
      *
      * @return array<int, CheckResult>
@@ -230,7 +208,7 @@ final class CurlMultiClient implements HttpClient
                     $resultsByIndex[$index] = $blockedResult;
                     continue;
                 }
-                $handle = curl_init($state['currentUrl']);
+                $handle = curl_init($state->currentUrl);
                 if ($handle === false) {
                     $resultsByIndex[$index] = $this->internalFailureResult($state);
                     continue;
@@ -264,19 +242,19 @@ final class CurlMultiClient implements HttpClient
                 if (!$handle instanceof CurlHandle || !is_int($info['result'])) {
                     continue;
                 }
-                $state = $activeHandles[spl_object_id($handle)] ?? null;
+                $active = $activeHandles[spl_object_id($handle)] ?? null;
                 unset($activeHandles[spl_object_id($handle)]);
-                if ($state === null) {
+                if ($active === null) {
                     curl_multi_remove_handle($multiHandle, $handle);
                     curl_close($handle);
                     continue;
                 }
-                $resultsByIndex[$state['index']] = $this->buildResult(
-                    $states[$state['index']],
+                $resultsByIndex[$active['index']] = $this->buildResult(
+                    $states[$active['index']],
                     $handle,
                     $info['result'],
-                    $state['isTruncated'],
-                    $state['location'],
+                    $active['isTruncated'],
+                    $active['location'],
                 );
                 curl_multi_remove_handle($multiHandle, $handle);
                 curl_close($handle);
@@ -301,18 +279,16 @@ final class CurlMultiClient implements HttpClient
     }
 
     /**
-     * @param array{url: string, currentUrl: string, method: string, redirectsLeft: int,
-     *      retryAttempts: int, requestCount: int, totalTimeMs: int, sslDaysRemaining: ?int,
-     *      isCertificateNotYetValid: bool, hasUsedHeadFallback: bool, redirectsFollowed: int} $state
+     * @param CheckState $state
      */
-    private function blockedResult(array $state, Config $config): ?CheckResult
+    private function blockedResult(CheckState $state, Config $config): ?CheckResult
     {
-        $scheme = strtolower((string) parse_url($state['currentUrl'], PHP_URL_SCHEME));
-        $host = parse_url($state['currentUrl'], PHP_URL_HOST);
+        $scheme = strtolower((string) parse_url($state->currentUrl, PHP_URL_SCHEME));
+        $host = parse_url($state->currentUrl, PHP_URL_HOST);
         $error = null;
         if (!in_array($scheme, ['http', 'https'], true) || !is_string($host) || $host === '') {
             $error = 'Only http and https URLs are allowed.';
-        } elseif ($config->blockPrivateNetworks && $this->privateNetworkGuard->isBlockedUrl($state['currentUrl'])) {
+        } elseif ($config->blockPrivateNetworks && $this->privateNetworkGuard->isBlockedUrl($state->currentUrl)) {
             $error = 'Blocked by --block-private-networks: host is on a private network.';
         }
         if ($error === null) {
@@ -320,8 +296,8 @@ final class CurlMultiClient implements HttpClient
         }
 
         return new CheckResult(
-            url: $state['url'],
-            finalUrl: $state['currentUrl'],
+            url: $state->url,
+            finalUrl: $state->currentUrl,
             statusCode: null,
             responseTimeMs: 0,
             error: $error,
@@ -333,15 +309,13 @@ final class CurlMultiClient implements HttpClient
     }
 
     /**
-     * @param array{url: string, currentUrl: string, method: string, redirectsLeft: int,
-     *      retryAttempts: int, requestCount: int, totalTimeMs: int, sslDaysRemaining: ?int,
-     *      isCertificateNotYetValid: bool, hasUsedHeadFallback: bool, redirectsFollowed: int} $state
+     * @param CheckState $state
      * @param array<int, array{index: int, handle: CurlHandle, bytesRead: int,
      *      isTruncated: bool, location: ?string}> $activeHandles
      *
      * @return array<int, mixed>
      */
-    private function buildOptions(array $state, Config $config, array &$activeHandles): array
+    private function buildOptions(CheckState $state, Config $config, array &$activeHandles): array
     {
         $options = [
             CURLOPT_RETURNTRANSFER => false,
@@ -379,10 +353,10 @@ final class CurlMultiClient implements HttpClient
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_CERTINFO => true,
         ];
-        if ($state['method'] === 'HEAD') {
+        if ($state->method === 'HEAD') {
             $options[CURLOPT_NOBODY] = true;
         }
-        $proxy = $this->proxyResolver->proxyForUrl($state['currentUrl']);
+        $proxy = $this->proxyResolver->proxyForUrl($state->currentUrl);
         if ($proxy !== null) {
             $options[CURLOPT_PROXY] = $proxy;
         }
@@ -391,12 +365,10 @@ final class CurlMultiClient implements HttpClient
     }
 
     /**
-     * @param array{url: string, currentUrl: string, method: string, redirectsLeft: int,
-     *      retryAttempts: int, requestCount: int, totalTimeMs: int, sslDaysRemaining: ?int,
-     *      isCertificateNotYetValid: bool, hasUsedHeadFallback: bool, redirectsFollowed: int} $state
+     * @param CheckState $state
      */
     private function buildResult(
-        array $state,
+        CheckState $state,
         CurlHandle $handle,
         int $curlResult,
         bool $isTruncated,
@@ -404,7 +376,7 @@ final class CurlMultiClient implements HttpClient
     ): CheckResult {
         $statusCode = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
         $finalUrl = (string) curl_getinfo($handle, CURLINFO_EFFECTIVE_URL);
-        $finalUrl = $finalUrl !== '' ? $finalUrl : $state['currentUrl'];
+        $finalUrl = $finalUrl !== '' ? $finalUrl : $state->currentUrl;
         $responseTimeMs = (int) round((float) curl_getinfo($handle, CURLINFO_TOTAL_TIME) * 1000);
         $error = null;
         $failureReason = null;
@@ -416,7 +388,7 @@ final class CurlMultiClient implements HttpClient
                 if ($error === '') {
                     $error = 'Request failed.';
                 }
-                $error = $this->maskError($error, $state['currentUrl']);
+                $error = $this->maskError($error, $state->currentUrl);
                 if ($isTruncated) {
                     $error = 'Response body exceeded the 1 MB read limit.';
                     $failureReason = $error;
@@ -424,7 +396,7 @@ final class CurlMultiClient implements HttpClient
             }
         }
         if ($error === null && $isRedirect) {
-            $failureReason = 'redirect:' . $this->resolveRedirectUrl($state['currentUrl'], (string) $location);
+            $failureReason = 'redirect:' . $this->resolveRedirectUrl($state->currentUrl, (string) $location);
         }
         $certificate = $this->certificateInspector->inspect(
             curl_getinfo($handle, CURLINFO_CERTINFO),
@@ -435,7 +407,7 @@ final class CurlMultiClient implements HttpClient
         }
 
         return new CheckResult(
-            url: $state['url'],
+            url: $state->url,
             finalUrl: $finalUrl,
             statusCode: $statusCode > 0 ? $statusCode : null,
             responseTimeMs: $responseTimeMs,
