@@ -73,7 +73,11 @@ final readonly class CheckResult
             'final_url' => self::maskUrl($this->finalUrl, $shouldShowQuery),
             'status' => $this->statusCode,
             'time_ms' => $this->responseTimeMs,
-            'error' => $this->error === null ? null : self::cleanText($this->error),
+            // The failure reason, so a 200 that fails on SSL expiry or
+            // slowness still says why in JSON and CSV.
+            'error' => ($this->failureReason ?? $this->error) === null
+                ? null
+                : self::cleanText($this->failureReason ?? $this->error ?? ''),
             'attempts' => $this->attempts,
             'ssl_days_remaining' => $this->sslDaysRemaining,
             'result' => $this->status->value,

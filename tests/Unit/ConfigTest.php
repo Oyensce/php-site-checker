@@ -20,6 +20,7 @@ final class ConfigTest extends TestCase
         self::assertSame(10, $config->timeoutSeconds);
         self::assertSame(5, $config->maxRedirects);
         self::assertSame('table', $config->format);
+        self::assertSame(14, $config->sslWarnDays);
     }
 
     public function testCliValuesWinOverConfigFileValues(): void

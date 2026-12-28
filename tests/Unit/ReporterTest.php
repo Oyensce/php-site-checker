@@ -137,4 +137,34 @@ final class ReporterTest extends TestCase
         self::assertStringNotContainsString('secret', $output);
         self::assertNotFalse(simplexml_load_string($output));
     }
+
+    public function testSslFailureReasonShowsInEveryFormat(): void
+    {
+        // A 200 that fails only because the certificate is close to expiry
+        // must say why, in every format.
+        $results = [new CheckResult(
+            'https://example.com/ok',
+            'https://example.com/ok',
+            200,
+            50,
+            null,
+            1,
+            10,
+            CheckStatus::Failed,
+            false,
+            null,
+            false,
+            'SSL certificate expires in 10 days.',
+        )];
+        $summary = ['total' => 1, 'success' => 0, 'failed' => 1, 'slow' => 0, 'duration_ms' => 50];
+
+        foreach ([new TableReporter(), new JsonReporter(), new CsvReporter(), new JUnitReporter()] as $reporter) {
+            $output = $reporter->render($results, $summary, new Config());
+            self::assertStringContainsString(
+                'SSL certificate expires in 10 days.',
+                $output,
+                $reporter::class . ' hides the failure reason',
+            );
+        }
+    }
 }

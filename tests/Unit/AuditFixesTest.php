@@ -10,6 +10,7 @@ use Oyensce\SiteChecker\Check\CertificateInspector;
 use Oyensce\SiteChecker\Check\Checker;
 use Oyensce\SiteChecker\Check\CheckResult;
 use Oyensce\SiteChecker\Check\CheckStatus;
+use Oyensce\SiteChecker\Cli\Application;
 use Oyensce\SiteChecker\Cli\ArgumentParser;
 use Oyensce\SiteChecker\Config\Config;
 use Oyensce\SiteChecker\Config\EnvironmentFile;
@@ -348,5 +349,25 @@ final class AuditFixesTest extends TestCase
             }
             rmdir($directory);
         }
+    }
+
+    public function testHelpNamesThePharWhenRunningAsPhar(): void
+    {
+        $stdout = fopen('php://temp', 'r+b');
+        $stderr = fopen('php://temp', 'r+b');
+        $stdin = fopen('php://temp', 'r+b');
+        self::assertIsResource($stdout);
+        self::assertIsResource($stderr);
+        self::assertIsResource($stdin);
+
+        $exitCode = (new Application(programName: 'php site-checker.phar'))
+            ->run(['--help'], $stdout, $stderr, $stdin);
+        rewind($stdout);
+        $help = (string) stream_get_contents($stdout);
+
+        self::assertSame(0, $exitCode);
+        self::assertStringContainsString('php site-checker.phar [urls.txt] [options]', $help);
+        self::assertStringNotContainsString('php bin/site-checker', $help);
+        self::assertStringContainsString('Default 14.', $help);
     }
 }

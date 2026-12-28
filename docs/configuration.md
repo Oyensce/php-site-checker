@@ -18,7 +18,7 @@ Pass a JSON file with `--config`. See [examples/site-checker.json](../examples/s
 | `maxTime` | integer | none | Slow limit in milliseconds, up to 300000. |
 | `format` | string | `table` | `table`, `json`, `csv`, or `junit`. |
 | `output` | string | stdout | Report file path. |
-| `sslWarnDays` | integer | 30 | Fail when the SSL certificate has this many days or fewer left, up to 3650. Unknown expiry does not fail. |
+| `sslWarnDays` | integer | 14 | Fail when the SSL certificate has this many days or fewer left, up to 3650. Unknown expiry does not fail. |
 | `quiet` | boolean | false | Hide the table summary line. |
 | `noColor` | boolean | false | Disable colors. Colors only appear on a terminal anyway. |
 | `showQuery` | boolean | false | Show query strings in reports, secret-looking values still masked. |
