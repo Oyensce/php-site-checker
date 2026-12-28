@@ -12,5 +12,8 @@ if (!is_file($autoloadPath)) {
 }
 require $autoloadPath;
 
-$arguments = array_slice($argv, 1);
+$rawArguments = $_SERVER['argv'] ?? [];
+$arguments = is_array($rawArguments)
+    ? array_values(array_filter(array_slice($rawArguments, 1), is_string(...)))
+    : [];
 exit((new Application())->run($arguments, STDOUT, STDERR, STDIN));

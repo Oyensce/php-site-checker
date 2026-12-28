@@ -28,7 +28,10 @@ jobs:
         run: composer install --no-interaction --prefer-dist
       - name: Audit dependencies
         run: composer audit
+      # Format is checked on the oldest supported PHP. Newer runtimes can
+      # suggest syntax that the minimum version cannot parse.
       - name: Check code format
+        if: matrix.php-version == '8.3'
         run: vendor/bin/php-cs-fixer fix --dry-run --diff
       - name: Run PHPStan
         run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
