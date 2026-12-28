@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.1.0
 
 - Fixed results that could vanish or attach to the wrong URL on internal cURL errors.
 - A `.env` file in the working folder now only sets AI variables.
