@@ -1,61 +1,118 @@
 # php-site-checker
 
-A small PHP command line tool. It reads URLs from a text file, checks them in parallel, follows redirects, and prints the HTTP status, response time, and final URL for each one. A failed URL does not stop the run.
+A PHP command line tool that checks HTTP status and response time for a list of URLs.
 
-No extra libraries are needed.
+[![CI](https://github.com/Oyensce/php-site-checker/actions/workflows/ci.yml/badge.svg)](https://github.com/Oyensce/php-site-checker/actions/workflows/ci.yml)
 
-## Install
+Example output from a local test server:
 
-You need PHP 8.3 or newer with the cURL extension. Clone the repository, then go into the folder:
+```text
+http://127.0.0.1:18080/ok	200	1 ms	http://127.0.0.1:18080/ok	ssl:-	ok
+http://127.0.0.1:18080/redirect	200	2 ms	http://127.0.0.1:18080/ok	ssl:-	ok
+Total: 2, success: 2, failed: 0, slow: 0, duration: 2 ms
+```
+
+## Requirements
+
+PHP 8.3 or newer with the cURL and JSON extensions. CI tests PHP 8.3, 8.4, 8.5, and 8.6. The tool itself has no third-party runtime dependencies.
+
+## Installation
 
 ```bash
 git clone https://github.com/Oyensce/php-site-checker.git
 cd php-site-checker
+composer install --no-dev
 ```
 
-## Usage
+With Docker:
 
-Put one URL per line in a text file. Blank lines and lines starting with `#` are ignored. Only `http` and `https` URLs are accepted. The included `urls.txt` has one example:
+```bash
+docker build -t php-site-checker .
+echo https://example.com | docker run --rm -i php-site-checker
+```
+
+## Quick start
+
+Put one URL per line in a file. Blank lines and lines starting with `#` are ignored. Duplicate URLs are checked once.
+
+```bash
+php bin/site-checker examples/urls.txt
+echo https://example.com | php bin/site-checker
+php bin/site-checker examples/urls.txt --json
+```
+
+## AI analysis
+
+AI analysis is off by default. It runs only with `--ai`, and only for failed, slow, or SSL-expiring URLs. Set three variables in your environment or in a `.env` file. See [.env.example](.env.example).
+
+```bash
+SITE_CHECKER_AI_BASE_URL=https://provider.example/v1
+SITE_CHECKER_AI_API_KEY=your-key
+SITE_CHECKER_AI_MODEL=your-model
+php bin/site-checker urls.txt --ai
+```
+
+Use `--ai-dry-run` to print the exact payload and send nothing. Details are in [docs/ai-analysis.md](docs/ai-analysis.md).
+
+Example output from a local fake AI server, not a real provider:
 
 ```text
-https://example.com
+http://127.0.0.1:18080/missing	404	1 ms	http://127.0.0.1:18080/missing	ssl:-	failed
+Total: 1, success: 0, failed: 1, slow: 0, duration: 2 ms
+AI suggestion (can be wrong):
+Likely cause: the page is missing. Check the URL path.
 ```
 
-Run the checker:
+## Options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--concurrency=N` | 5 | URLs checked at the same time, from 1 to 50. |
+| `--timeout=SECONDS` | 10 | Timeout per URL. |
+| `--connect-timeout=SECONDS` | 5 | Connection timeout. |
+| `--max-redirects=N` | 5 | Redirects to follow. |
+| `--retries=N` | 0 | Retries for connection failures, timeouts, and 5xx answers. The delay grows between retries. |
+| `--method=GET\|HEAD` | GET | Request method. A HEAD answer of 405 is retried with GET. |
+| `--expect-status=200,301` | below 400 | Status codes that count as success. |
+| `--max-time=MS` | none | Responses slower than this count as slow and failed. |
+| `--format=FORMAT` | table | `table`, `json`, `csv`, or `junit`. |
+| `--json` | off | Same as `--format=json`. |
+| `--output=FILE` | stdout | Write the report to a file. |
+| `--ssl-warn-days=N` | 30 | Fail when the SSL certificate has N days or fewer left. |
+| `--config=FILE` | none | JSON config file. Priority: CLI, then environment, then config file, then defaults. |
+| `--ai` | off | Ask an AI provider about problem URLs. |
+| `--ai-dry-run` | off | Print the AI payload and send nothing. |
+| `--ai-language=en\|id` | en | AI answer language. |
+| `--ai-timeout=SECONDS` | 30 | AI request timeout. |
+| `--quiet` | off | Hide the summary line in table format. |
+| `--no-color` | off | Disable colors. The `NO_COLOR` variable does the same. |
+| `--help` | | Show help. |
+| `--version` | | Show the version. |
+
+## Output formats and exit codes
+
+Table output shows the URL, status, response time, final URL after redirects, SSL days left, and the result. JSON output has a `results` list and a `summary` object. CSV has one row per URL. JUnit XML has one test case per URL, for CI tools.
+
+Exit code 0 means every check passed. Exit code 1 means at least one check failed, was slow, or has an expiring SSL certificate. Exit code 2 means bad input or a bad option. An AI failure never changes the exit code.
+
+## Running tests
 
 ```bash
-php check.php urls.txt
+composer install
+vendor/bin/phpunit
+vendor/bin/phpstan analyse --memory-limit=1G
+vendor/bin/php-cs-fixer fix --dry-run --diff
 ```
 
-Output looks like this:
+Tests use a local PHP server and a local fake AI server. They do not use the internet.
 
-```text
-https://example.com	200	123 ms	https://example.com
-```
+## More
 
-Each line shows the URL, the HTTP status, the response time in milliseconds, and the final URL after redirects. Redirects are followed up to 5 times. A URL that cannot be reached shows `FAILED` instead of a status, and the checker moves on to the next URL.
-
-Options:
-
-```bash
-php check.php urls.txt --timeout=5 --concurrency=10
-php check.php urls.txt --json
-```
-
-`--timeout` sets the timeout in seconds for each URL. The default is 10. `--concurrency` sets how many URLs are checked at the same time. The default is 5. `--json` prints the results as JSON, with `url`, `final_url`, `status`, `time_ms`, and `error` for each URL.
-
-The exit code is `0` when every URL returns a status below 400, `1` when at least one URL fails or returns 400 or higher, and `2` for a bad file or bad option.
-
-## Tests
-
-The tests start PHP's built-in server on localhost and check a 200 response, a 404 response, a redirect, a timeout, a non-http URL, and a wrong file path:
-
-```bash
-php tests/run.php
-```
-
-GitHub Actions runs the same tests on PHP 8.3, 8.4, and 8.5.
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+- [Usage examples](docs/usage.md)
+- [Configuration](docs/configuration.md)
+- [AI analysis](docs/ai-analysis.md)
+- [Architecture](docs/architecture.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+- [MIT license](LICENSE)
