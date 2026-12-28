@@ -1,0 +1,1 @@
+{"concurrency":5,"connectTimeout":5,"expectStatus":[200],"format":"table","maxRedirects":5,"method":"GET","retries":1,"sslWarnDays":30,"timeout":10}

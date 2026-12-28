@@ -1,0 +1,16 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Oyensce\SiteChecker\Cli\Application;
+
+$autoloadPath = dirname(__DIR__) . '/vendor/autoload.php';
+if (!is_file($autoloadPath)) {
+    fwrite(STDERR, "Dependencies are not installed. Run: composer install\n");
+    exit(2);
+}
+require $autoloadPath;
+
+$arguments = array_slice($argv, 1);
+exit((new Application())->run($arguments, STDOUT, STDERR, STDIN));
