@@ -13,6 +13,7 @@
 - Invalid options and environment values end with exit code 2 and a clear message.
 - Added `--block-private-networks`, `--sitemap` input with index support, a PHAR build with SHA-256 checksum in CI, and a Docker CI job.
 - Documentation rewritten where it disagreed with the code.
+- The PHAR reads relative paths from the working folder, so `php site-checker.phar urls.txt` works as documented.
 
 ## 3.0.0
 
