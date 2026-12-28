@@ -102,7 +102,7 @@ final class SitemapReader
                     'Blocked by --block-private-networks: sitemap host is on a private network.',
                 );
             }
-            $contents = $this->fetchUrl($source);
+            $contents = $this->fetchUrl($source, $shouldBlockPrivateNetworks);
         } else {
             if (is_dir($source) || !is_readable($source)) {
                 throw new InvalidArgumentException(
@@ -128,53 +128,78 @@ final class SitemapReader
         return $contents;
     }
 
-    private function fetchUrl(string $url): string
+    private function fetchUrl(string $url, bool $shouldBlockPrivateNetworks): string
     {
-        $handle = curl_init($url);
-        if ($handle === false) {
-            throw new InvalidArgumentException("Cannot fetch sitemap '{$url}'.");
-        }
-        $body = '';
-        $isTruncated = false;
-        curl_setopt_array($handle, [
-            CURLOPT_RETURNTRANSFER => false,
-            CURLOPT_WRITEFUNCTION => function (CurlHandle $curlHandle, string $chunk) use (&$body, &$isTruncated): int {
-                if (strlen($body) + strlen($chunk) > self::MAX_SITEMAP_BYTES) {
-                    $isTruncated = true;
+        // Redirects are followed by hand so the private-network guard
+        // runs again on every target.
+        for ($redirectsLeft = 5; ; $redirectsLeft--) {
+            if ($shouldBlockPrivateNetworks && $this->privateNetworkGuard->isBlockedUrl($url)) {
+                throw new InvalidArgumentException(
+                    'Blocked by --block-private-networks: sitemap host is on a private network.',
+                );
+            }
+            $handle = curl_init($url);
+            if ($handle === false) {
+                throw new InvalidArgumentException("Cannot fetch sitemap '{$url}'.");
+            }
+            $body = '';
+            $isTruncated = false;
+            $location = null;
+            curl_setopt_array($handle, [
+                CURLOPT_RETURNTRANSFER => false,
+                CURLOPT_WRITEFUNCTION => function (CurlHandle $curlHandle, string $chunk) use (&$body, &$isTruncated): int {
+                    if (strlen($body) + strlen($chunk) > self::MAX_SITEMAP_BYTES) {
+                        $isTruncated = true;
 
-                    return 0;
+                        return 0;
+                    }
+                    $body .= $chunk;
+
+                    return strlen($chunk);
+                },
+                CURLOPT_HEADERFUNCTION => function (CurlHandle $curlHandle, string $line) use (&$location): int {
+                    if (preg_match('/^Location:\s*(.+?)\s*$/i', $line, $matches) === 1) {
+                        $location = $matches[1];
+                    }
+
+                    return strlen($line);
+                },
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_PROTOCOLS_STR => 'http,https',
+                CURLOPT_TIMEOUT => 30,
+                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_USERAGENT => 'php-site-checker',
+            ]);
+            $proxy = $this->proxyResolver->proxyForUrl($url);
+            if ($proxy !== null) {
+                curl_setopt($handle, CURLOPT_PROXY, $proxy);
+            }
+            $isExecuted = curl_exec($handle);
+            $statusCode = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+            curl_close($handle);
+            if ($isTruncated) {
+                throw new InvalidArgumentException("Sitemap '{$url}' is larger than 10 MB.");
+            }
+            if ($isExecuted !== false
+                && in_array($statusCode, [301, 302, 303, 307, 308], true)
+                && $location !== null
+                && $redirectsLeft > 0) {
+                $url = $this->resolveChildSource($location, $url);
+                if (preg_match('#^https?://#i', $url) !== 1) {
+                    throw new InvalidArgumentException("Cannot fetch sitemap '{$url}'.");
                 }
-                $body .= $chunk;
+                continue;
+            }
+            if ($isExecuted === false || $statusCode < 200 || $statusCode >= 300) {
+                throw new InvalidArgumentException(
+                    "Cannot fetch sitemap '{$url}'" . ($statusCode > 0 ? " (HTTP {$statusCode})." : '.'),
+                );
+            }
 
-                return strlen($chunk);
-            },
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS => 5,
-            CURLOPT_PROTOCOLS_STR => 'http,https',
-            CURLOPT_REDIR_PROTOCOLS_STR => 'http,https',
-            CURLOPT_TIMEOUT => 30,
-            CURLOPT_CONNECTTIMEOUT => 10,
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_USERAGENT => 'php-site-checker',
-        ]);
-        $proxy = $this->proxyResolver->proxyForUrl($url);
-        if ($proxy !== null) {
-            curl_setopt($handle, CURLOPT_PROXY, $proxy);
+            return $body;
         }
-        $isExecuted = curl_exec($handle);
-        $statusCode = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
-        curl_close($handle);
-        if ($isTruncated) {
-            throw new InvalidArgumentException("Sitemap '{$url}' is larger than 10 MB.");
-        }
-        if ($isExecuted === false || $statusCode < 200 || $statusCode >= 300) {
-            throw new InvalidArgumentException(
-                "Cannot fetch sitemap '{$url}'" . ($statusCode > 0 ? " (HTTP {$statusCode})." : '.'),
-            );
-        }
-
-        return $body;
     }
 
     /**

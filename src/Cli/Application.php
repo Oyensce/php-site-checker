@@ -10,6 +10,7 @@ use Oyensce\SiteChecker\Analysis\OpenAiCompatibleClient;
 use Oyensce\SiteChecker\Analysis\PromptBuilder;
 use Oyensce\SiteChecker\Analysis\Redactor;
 use Oyensce\SiteChecker\Check\Checker;
+use Oyensce\SiteChecker\Check\CheckResult;
 use Oyensce\SiteChecker\Config\Config;
 use Oyensce\SiteChecker\Config\ConfigLoader;
 use Oyensce\SiteChecker\Config\EnvironmentFile;
@@ -21,6 +22,7 @@ use Oyensce\SiteChecker\Report\JsonReporter;
 use Oyensce\SiteChecker\Report\JUnitReporter;
 use Oyensce\SiteChecker\Report\Reporter;
 use Oyensce\SiteChecker\Report\TableReporter;
+use ValueError;
 
 final class Application
 {
@@ -111,8 +113,8 @@ final class Application
             return $outcome['summary']['failed'] > 0
                 ? ExitCode::Failure->value
                 : ExitCode::Success->value;
-        } catch (InvalidArgumentException | \ValueError $exception) {
-            fwrite($stderrStream, 'Error: ' . \Oyensce\SiteChecker\Check\CheckResult::cleanText($exception->getMessage()) . "\n");
+        } catch (InvalidArgumentException | ValueError $exception) {
+            fwrite($stderrStream, 'Error: ' . CheckResult::cleanText($exception->getMessage()) . "\n");
 
             return ExitCode::Usage->value;
         }
