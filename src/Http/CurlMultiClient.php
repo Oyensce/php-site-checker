@@ -14,9 +14,7 @@ final class CurlMultiClient implements HttpClient
     // Bodies are discarded; the cap only stops a huge response from eating memory and time.
     private const MAX_RESPONSE_BYTES = 1048576;
 
-    public function __construct(private readonly RetryPolicy $retryPolicy = new RetryPolicy())
-    {
-    }
+    public function __construct(private readonly RetryPolicy $retryPolicy = new RetryPolicy()) {}
 
     public function checkUrls(array $urls, Config $config): array
     {
@@ -115,6 +113,9 @@ final class CurlMultiClient implements HttpClient
             }
             while (($info = curl_multi_info_read($multiHandle)) !== false) {
                 $handle = $info['handle'];
+                if (!$handle instanceof CurlHandle || !is_int($info['result'])) {
+                    continue;
+                }
                 $state = $activeHandles[spl_object_id($handle)];
                 unset($activeHandles[spl_object_id($handle)]);
                 $resultsByIndex[$state['index']] = $this->buildResult(
@@ -223,7 +224,7 @@ final class CurlMultiClient implements HttpClient
             return null;
         }
         $certInfo = curl_getinfo($handle, CURLINFO_CERTINFO);
-        if (!is_array($certInfo) || !isset($certInfo[0]) || !is_array($certInfo[0])) {
+        if (!isset($certInfo[0])) {
             return null;
         }
         $expireDate = $certInfo[0]['Expire date'] ?? null;

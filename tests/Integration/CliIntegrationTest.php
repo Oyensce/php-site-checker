@@ -106,14 +106,14 @@ final class CliIntegrationTest extends TestCase
 
         $run = $this->runCli([$path, '--concurrency=2', '--json']);
         unlink($path);
-        $decoded = json_decode($run['stdout'], true);
+        $decoded = $this->decodeReport($run['stdout']);
 
         self::assertSame(1, $run['exitCode']);
-        self::assertIsArray($decoded);
         self::assertSame(200, $decoded['results'][0]['status']);
         self::assertSame(404, $decoded['results'][1]['status']);
         self::assertSame(500, $decoded['results'][2]['status']);
         self::assertSame(200, $decoded['results'][3]['status']);
+        self::assertIsString($decoded['results'][3]['final_url']);
         self::assertStringEndsWith('/ok', $decoded['results'][3]['final_url']);
         self::assertNull($decoded['results'][4]['status']);
         self::assertSame(5, $decoded['summary']['total']);
@@ -122,10 +122,9 @@ final class CliIntegrationTest extends TestCase
     public function testRedirectLoopFails(): void
     {
         $run = $this->runCli(['--json'], self::$baseUrl . "/loop\n");
-        $decoded = json_decode($run['stdout'], true);
+        $decoded = $this->decodeReport($run['stdout']);
 
         self::assertSame(1, $run['exitCode']);
-        self::assertIsArray($decoded);
         self::assertSame('failed', $decoded['results'][0]['result']);
         self::assertNotNull($decoded['results'][0]['error']);
     }
@@ -135,10 +134,9 @@ final class CliIntegrationTest extends TestCase
         $path = $this->writeUrlsFile(self::$baseUrl . "/slow\n" . self::$baseUrl . "/ok\n");
         $run = $this->runCli([$path, '--timeout=2', '--concurrency=1', '--json']);
         unlink($path);
-        $decoded = json_decode($run['stdout'], true);
+        $decoded = $this->decodeReport($run['stdout']);
 
         self::assertSame(1, $run['exitCode']);
-        self::assertIsArray($decoded);
         self::assertNull($decoded['results'][0]['status']);
         self::assertSame(200, $decoded['results'][1]['status']);
     }
@@ -146,10 +144,9 @@ final class CliIntegrationTest extends TestCase
     public function testHeadFallsBackToGetOn405(): void
     {
         $run = $this->runCli(['--method=HEAD', '--json'], self::$baseUrl . "/head405\n");
-        $decoded = json_decode($run['stdout'], true);
+        $decoded = $this->decodeReport($run['stdout']);
 
         self::assertSame(0, $run['exitCode']);
-        self::assertIsArray($decoded);
         self::assertSame(200, $decoded['results'][0]['status']);
         self::assertSame(2, $decoded['results'][0]['attempts']);
     }
@@ -157,10 +154,9 @@ final class CliIntegrationTest extends TestCase
     public function testRetriesOn500(): void
     {
         $run = $this->runCli(['--retries=2', '--json'], self::$baseUrl . "/error\n");
-        $decoded = json_decode($run['stdout'], true);
+        $decoded = $this->decodeReport($run['stdout']);
 
         self::assertSame(1, $run['exitCode']);
-        self::assertIsArray($decoded);
         self::assertSame(3, $decoded['results'][0]['attempts']);
     }
 
@@ -170,9 +166,8 @@ final class CliIntegrationTest extends TestCase
         self::assertSame(0, $run['exitCode']);
 
         $slowRun = $this->runCli(['--max-time=1000', '--timeout=5', '--json'], self::$baseUrl . "/slow\n");
-        $decoded = json_decode($slowRun['stdout'], true);
+        $decoded = $this->decodeReport($slowRun['stdout']);
         self::assertSame(1, $slowRun['exitCode']);
-        self::assertIsArray($decoded);
         self::assertTrue($decoded['results'][0]['slow']);
     }
 
@@ -199,5 +194,31 @@ final class CliIntegrationTest extends TestCase
         unlink($outputPath);
         self::assertIsString($report);
         self::assertStringContainsString('<testsuite', $report);
+    }
+
+    /**
+     * @return array{results: list<array<string, mixed>>, summary: array<string, mixed>}
+     */
+    private function decodeReport(string $json): array
+    {
+        $decoded = json_decode($json, true);
+        self::assertIsArray($decoded);
+        self::assertIsArray($decoded['results'] ?? null);
+        self::assertIsArray($decoded['summary'] ?? null);
+        $results = [];
+        foreach ($decoded['results'] as $result) {
+            self::assertIsArray($result);
+            $row = [];
+            foreach ($result as $key => $value) {
+                $row[(string) $key] = $value;
+            }
+            $results[] = $row;
+        }
+        $summary = [];
+        foreach ($decoded['summary'] as $key => $value) {
+            $summary[(string) $key] = $value;
+        }
+
+        return ['results' => $results, 'summary' => $summary];
     }
 }

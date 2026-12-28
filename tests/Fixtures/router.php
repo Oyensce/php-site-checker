@@ -2,7 +2,8 @@
 
 declare(strict_types=1);
 
-$requestPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+$requestUri = $_SERVER['REQUEST_URI'] ?? '/';
+$requestPath = parse_url(is_string($requestUri) ? $requestUri : '/', PHP_URL_PATH);
 $requestMethod = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 if ($requestPath === '/ok') {

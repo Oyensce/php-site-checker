@@ -13,7 +13,7 @@ final class JsonReporter implements Reporter
     {
         $payload = [
             'results' => array_map(
-                static fn (CheckResult $result): array => $result->toArray(),
+                static fn(CheckResult $result): array => $result->toArray(),
                 $results,
             ),
             'summary' => $summary,

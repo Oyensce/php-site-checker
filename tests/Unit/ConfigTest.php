@@ -38,7 +38,7 @@ final class ConfigTest extends TestCase
             Config::fromValues(['bogus' => 1], []);
             self::fail('Unknown key was accepted.');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidArgumentException::class);

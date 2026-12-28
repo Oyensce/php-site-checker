@@ -16,8 +16,7 @@ final readonly class CheckResult
         public ?int $sslDaysRemaining,
         public CheckStatus $status,
         public bool $isSlow,
-    ) {
-    }
+    ) {}
 
     public function isSuccess(): bool
     {

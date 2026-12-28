@@ -9,9 +9,7 @@ use Oyensce\SiteChecker\Http\HttpClient;
 
 final class Checker
 {
-    public function __construct(private readonly HttpClient $httpClient)
-    {
-    }
+    public function __construct(private readonly HttpClient $httpClient) {}
 
     /**
      * @param list<string> $urls

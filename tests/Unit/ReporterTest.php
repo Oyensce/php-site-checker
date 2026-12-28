@@ -84,8 +84,10 @@ final class ReporterTest extends TestCase
         $decoded = json_decode($output, true);
 
         self::assertIsArray($decoded);
-        self::assertSame(200, $decoded['results'][0]['status']);
-        self::assertSame(90, $decoded['results'][0]['ssl_days_remaining']);
+        self::assertIsArray($decoded['results'] ?? null);
+        self::assertIsArray($decoded['results'][0] ?? null);
+        self::assertSame(200, $decoded['results'][0]['status'] ?? null);
+        self::assertSame(90, $decoded['results'][0]['ssl_days_remaining'] ?? null);
         self::assertStringNotContainsString('secret', $output);
     }
 

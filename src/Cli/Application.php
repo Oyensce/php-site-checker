@@ -25,8 +25,7 @@ final class Application
         private readonly ConfigLoader $configLoader = new ConfigLoader(),
         private readonly UrlListReader $urlListReader = new UrlListReader(),
         private readonly Checker $checker = new Checker(new CurlMultiClient()),
-    ) {
-    }
+    ) {}
 
     /**
      * @param list<string> $arguments Arguments without the program name.

@@ -24,7 +24,7 @@ final class ArgumentParser
         'config' => 'config',
     ];
 
-    /** @var array<string, string> */
+    /** @var list<string> */
     private const INT_OPTIONS = [
         'concurrency', 'timeout', 'connectTimeout', 'maxRedirects', 'retries', 'maxTime', 'sslWarnDays',
     ];
