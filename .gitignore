@@ -4,3 +4,5 @@
 .php-cs-fixer.cache
 *.log
 .env
+site-checker.phar
+site-checker.phar.sha256

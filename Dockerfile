@@ -13,4 +13,3 @@ COPY src ./src
 COPY examples ./examples
 
 ENTRYPOINT ["php", "bin/site-checker"]
-CMD ["--help"]
