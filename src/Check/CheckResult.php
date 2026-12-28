@@ -16,6 +16,9 @@ final readonly class CheckResult
         public ?int $sslDaysRemaining,
         public CheckStatus $status,
         public bool $isSlow,
+        public ?int $curlErrorNumber = null,
+        public bool $isBodyTruncated = false,
+        public ?string $failureReason = null,
     ) {}
 
     public function isSuccess(): bool
@@ -23,7 +26,7 @@ final readonly class CheckResult
         return $this->status === CheckStatus::Ok;
     }
 
-    public function withEvaluation(CheckStatus $status, bool $isSlow): self
+    public function withEvaluation(CheckStatus $status, bool $isSlow, ?string $failureReason = null): self
     {
         return new self(
             $this->url,
@@ -35,6 +38,27 @@ final readonly class CheckResult
             $this->sslDaysRemaining,
             $status,
             $isSlow,
+            $this->curlErrorNumber,
+            $this->isBodyTruncated,
+            $failureReason ?? $this->failureReason,
+        );
+    }
+
+    public function withAttempts(int $attempts): self
+    {
+        return new self(
+            $this->url,
+            $this->finalUrl,
+            $this->statusCode,
+            $this->responseTimeMs,
+            $this->error,
+            $attempts,
+            $this->sslDaysRemaining,
+            $this->status,
+            $this->isSlow,
+            $this->curlErrorNumber,
+            $this->isBodyTruncated,
+            $this->failureReason,
         );
     }
 
@@ -42,14 +66,14 @@ final readonly class CheckResult
      * @return array{url: string, final_url: string, status: ?int, time_ms: int, error: ?string,
      *               attempts: int, ssl_days_remaining: ?int, result: string, slow: bool}
      */
-    public function toArray(): array
+    public function toArray(bool $shouldShowQuery = false): array
     {
         return [
-            'url' => self::maskUrl($this->url),
-            'final_url' => self::maskUrl($this->finalUrl),
+            'url' => self::maskUrl($this->url, $shouldShowQuery),
+            'final_url' => self::maskUrl($this->finalUrl, $shouldShowQuery),
             'status' => $this->statusCode,
             'time_ms' => $this->responseTimeMs,
-            'error' => $this->error,
+            'error' => $this->error === null ? null : self::cleanText($this->error),
             'attempts' => $this->attempts,
             'ssl_days_remaining' => $this->sslDaysRemaining,
             'result' => $this->status->value,
@@ -57,12 +81,18 @@ final readonly class CheckResult
         ];
     }
 
-    // Credentials in a URL must never reach output, logs, or report files.
-    public static function maskUrl(string $url): string
+    // Credentials and query values must never reach output unless asked for.
+    public static function maskUrl(string $url, bool $shouldShowQuery = false): string
     {
         $parts = parse_url($url);
         if ($parts === false || !isset($parts['host'])) {
-            return $url;
+            $masked = preg_replace('#(://)[^/@\s]+@#', '$1***@', $url) ?? $url;
+            if (!$shouldShowQuery) {
+                $masked = preg_replace('/\?[^#\s]*/', '?***', $masked) ?? $masked;
+            }
+            $masked = preg_replace('/#[^\s]*/', '', $masked) ?? $masked;
+
+            return self::cleanText($masked);
         }
         $masked = ($parts['scheme'] ?? 'http') . '://';
         if (isset($parts['user'])) {
@@ -73,13 +103,36 @@ final readonly class CheckResult
             $masked .= ':' . $parts['port'];
         }
         $masked .= $parts['path'] ?? '';
-        if (isset($parts['query'])) {
-            $masked .= '?' . $parts['query'];
-        }
-        if (isset($parts['fragment'])) {
-            $masked .= '#' . $parts['fragment'];
+        if (isset($parts['query']) && $parts['query'] !== '') {
+            $masked .= '?' . ($shouldShowQuery ? self::maskQuery($parts['query']) : '***');
         }
 
-        return $masked;
+        return self::cleanText($masked);
+    }
+
+    private static function maskQuery(string $query): string
+    {
+        $pairs = explode('&', $query);
+        foreach ($pairs as $index => $pair) {
+            $equals = strpos($pair, '=');
+            if ($equals === false) {
+                continue;
+            }
+            $name = strtolower(urldecode(substr($pair, 0, $equals)));
+            if (preg_match('/token|key|secret|password|passwd|auth|session|signature|credential/', $name) === 1) {
+                $pairs[$index] = substr($pair, 0, $equals) . '=***';
+            }
+        }
+
+        return implode('&', $pairs);
+    }
+
+    // Server and list input is untrusted; terminal escapes never pass through.
+    public static function cleanText(string $text): string
+    {
+        $cleaned = preg_replace('/\x1B\[[0-9;?]*[ -\/]*[@-~]/', '', $text) ?? $text;
+        $cleaned = preg_replace('/\x1B\][^\x07]*\x07/', '', $cleaned) ?? $cleaned;
+
+        return preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $cleaned) ?? $cleaned;
     }
 }

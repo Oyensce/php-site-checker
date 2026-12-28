@@ -18,46 +18,90 @@ final class CurlMultiClient implements HttpClient
     public function __construct(
         private readonly RetryPolicy $retryPolicy = new RetryPolicy(),
         private readonly CertificateInspector $certificateInspector = new CertificateInspector(),
+        private readonly ProxyResolver $proxyResolver = new ProxyResolver(),
+        private readonly PrivateNetworkGuard $privateNetworkGuard = new PrivateNetworkGuard(),
+        private readonly string $userAgent = 'php-site-checker',
     ) {}
 
     public function checkUrls(array $urls, Config $config): array
     {
-        $attemptCounts = array_fill(0, count($urls), 0);
-        $methods = array_fill(0, count($urls), $config->method);
-        $pendingIndexes = array_keys($urls);
+        /** @var array<int, CheckState> $states */
+        $states = [];
+        foreach ($urls as $index => $url) {
+            $states[$index] = new CheckState($url, $config->method, $config->maxRedirects);
+        }
         /** @var array<int, CheckResult> $resultsByIndex */
         $resultsByIndex = [];
+        $pendingIndexes = array_keys($urls);
         $retryNumber = 0;
 
         while ($pendingIndexes !== []) {
             if ($retryNumber > 0) {
                 usleep($this->retryPolicy->delayMilliseconds($retryNumber) * 1000);
             }
-            $roundResults = $this->runRound($urls, $pendingIndexes, $methods, $config);
+            $roundResults = $this->runRound($states, $pendingIndexes, $config);
             $nextPendingIndexes = [];
-            foreach ($roundResults as $index => $result) {
-                $attemptCounts[$index]++;
-                $result = $this->withAttemptCount($result, $attemptCounts[$index]);
+            $shouldDelayNextRound = false;
+            foreach ($pendingIndexes as $index) {
+                // Every URL gets exactly one result, even on internal failure.
+                $result = $roundResults[$index] ?? $this->internalFailureResult($states[$index]);
+                $states[$index]->requestCount++;
+                $states[$index]->totalTimeMs += $result->responseTimeMs;
+                if ($result->sslDaysRemaining !== null) {
+                    $states[$index]->sslDaysRemaining = $result->sslDaysRemaining;
+                }
+                if ($result->failureReason === 'SSL certificate is not valid yet.') {
+                    $states[$index]->isCertificateNotYetValid = true;
+                }
 
-                // Some servers refuse HEAD but answer GET, so fall back once.
-                if ($methods[$index] === 'HEAD' && $result->statusCode === 405) {
-                    $methods[$index] = 'GET';
+                $redirectUrl = $this->redirectTarget($result, $states[$index]);
+                if ($redirectUrl !== null) {
+                    $states[$index]->currentUrl = $redirectUrl;
+                    $states[$index]->redirectsLeft--;
+                    $states[$index]->redirectsFollowed++;
+                    if ($result->statusCode === 303) {
+                        $states[$index]->method = 'GET';
+                    }
                     $nextPendingIndexes[] = $index;
-                    $resultsByIndex[$index] = $result;
                     continue;
                 }
+
+                // Some servers refuse HEAD but answer GET. The fallback is
+                // free: it uses no retry quota and adds no delay.
+                if ($states[$index]->method === 'HEAD'
+                    && $result->statusCode === 405
+                    && !$states[$index]->hasUsedHeadFallback) {
+                    $states[$index]->method = 'GET';
+                    $states[$index]->hasUsedHeadFallback = true;
+                    $nextPendingIndexes[] = $index;
+                    continue;
+                }
+
+                $states[$index]->retryAttempts++;
                 if ($this->retryPolicy->shouldRetry(
                     $result->statusCode,
                     $result->error,
-                    $attemptCounts[$index],
+                    $states[$index]->retryAttempts,
                     $config->retries,
+                    $result->curlErrorNumber,
+                    $config->expectStatus,
                 )) {
+                    // A retry starts again from the first URL.
+                    $states[$index]->currentUrl = $states[$index]->url;
+                    // Keep GET after a HEAD fallback; asking HEAD again only repeats the 405.
+                    $states[$index]->method = $states[$index]->hasUsedHeadFallback ? 'GET' : $config->method;
+                    $states[$index]->redirectsLeft = $config->maxRedirects;
+                    $states[$index]->redirectsFollowed = 0;
+                    $states[$index]->totalTimeMs = 0;
                     $nextPendingIndexes[] = $index;
+                    $shouldDelayNextRound = true;
+                    continue;
                 }
-                $resultsByIndex[$index] = $result;
+
+                $resultsByIndex[$index] = $this->finishResult($result, $states[$index]);
             }
             $pendingIndexes = $nextPendingIndexes;
-            $retryNumber++;
+            $retryNumber = $shouldDelayNextRound ? $retryNumber + 1 : 0;
         }
 
         ksort($resultsByIndex);
@@ -66,53 +110,131 @@ final class CurlMultiClient implements HttpClient
     }
 
     /**
-     * @param list<string> $urls
+     * @param CheckState $state
+     */
+    private function redirectTarget(CheckResult $result, CheckState $state): ?string
+    {
+        if ($result->statusCode === null
+            || !in_array($result->statusCode, [301, 302, 303, 307, 308], true)
+            || $state->redirectsLeft <= 0
+            || $result->failureReason === null
+            || !str_starts_with($result->failureReason, 'redirect:')) {
+            return null;
+        }
+
+        return substr($result->failureReason, strlen('redirect:'));
+    }
+
+    /**
+     * @param CheckState $state
+     */
+    private function finishResult(CheckResult $result, CheckState $state): CheckResult
+    {
+        $failureReason = $result->failureReason;
+        if ($failureReason !== null && str_starts_with($failureReason, 'redirect:')) {
+            $failureReason = $state->redirectsFollowed > 0 && $state->redirectsLeft <= 0
+                ? 'Too many redirects.'
+                : null;
+        }
+        if ($state->isCertificateNotYetValid) {
+            $failureReason = 'SSL certificate is not valid yet.';
+        }
+
+        return new CheckResult(
+            url: $state->url,
+            finalUrl: $result->finalUrl,
+            statusCode: $result->statusCode,
+            responseTimeMs: $state->totalTimeMs,
+            error: $result->error ?? ($failureReason === 'Too many redirects.' ? $failureReason : null),
+            attempts: $state->requestCount,
+            sslDaysRemaining: $result->sslDaysRemaining ?? $state->sslDaysRemaining,
+            status: CheckStatus::Failed,
+            isSlow: false,
+            curlErrorNumber: $result->curlErrorNumber,
+            isBodyTruncated: $result->isBodyTruncated,
+            failureReason: $failureReason,
+        );
+    }
+
+    /**
+     * @param CheckState $state
+     */
+    private function internalFailureResult(CheckState $state): CheckResult
+    {
+        return new CheckResult(
+            url: $state->url,
+            finalUrl: $state->currentUrl,
+            statusCode: null,
+            responseTimeMs: 0,
+            error: 'Internal error while checking this URL.',
+            attempts: 0,
+            sslDaysRemaining: null,
+            status: CheckStatus::Failed,
+            isSlow: false,
+        );
+    }
+
+    /**
+     * @param array<int, CheckState> $states
      * @param list<int> $indexes
-     * @param array<int, string> $methods
      *
      * @return array<int, CheckResult>
      */
-    private function runRound(array $urls, array $indexes, array $methods, Config $config): array
+    private function runRound(array $states, array $indexes, Config $config): array
     {
         $multiHandle = curl_multi_init();
-        /** @var array<int, array{index: int, handle: CurlHandle, bytesRead: int, isTruncated: bool}> $activeHandles */
+        /** @var array<int, array{index: int, handle: CurlHandle, bytesRead: int,
+         *      isTruncated: bool, location: ?string}> $activeHandles */
         $activeHandles = [];
+        /** @var array<int, CheckResult> $resultsByIndex */
+        $resultsByIndex = [];
         $nextPosition = 0;
 
         $addHandle = function () use (
             &$nextPosition,
             &$activeHandles,
+            &$resultsByIndex,
             $indexes,
-            $urls,
-            $methods,
+            $states,
             $config,
             $multiHandle,
         ): bool {
-            if ($nextPosition >= count($indexes)) {
-                return false;
-            }
-            $index = $indexes[$nextPosition];
-            $nextPosition++;
-            $handle = curl_init($urls[$index]);
-            if ($handle === false) {
+            while ($nextPosition < count($indexes)) {
+                $index = $indexes[$nextPosition];
+                $nextPosition++;
+                $state = $states[$index];
+                $blockedResult = $this->blockedResult($state, $config);
+                if ($blockedResult !== null) {
+                    $resultsByIndex[$index] = $blockedResult;
+                    continue;
+                }
+                $handle = curl_init($state->currentUrl);
+                if ($handle === false) {
+                    $resultsByIndex[$index] = $this->internalFailureResult($state);
+                    continue;
+                }
+                $activeHandles[spl_object_id($handle)] = [
+                    'index' => $index, 'handle' => $handle, 'bytesRead' => 0,
+                    'isTruncated' => false, 'location' => null,
+                ];
+                curl_setopt_array(
+                    $handle,
+                    $this->buildOptions($state, $config, $activeHandles),
+                );
+                curl_multi_add_handle($multiHandle, $handle);
+
                 return true;
             }
-            $state = ['index' => $index, 'handle' => $handle, 'bytesRead' => 0, 'isTruncated' => false];
-            $activeHandles[spl_object_id($handle)] = $state;
-            curl_setopt_array($handle, $this->buildOptions($urls[$index], $methods[$index], $config, $handle, $activeHandles));
-            curl_multi_add_handle($multiHandle, $handle);
 
-            return true;
+            return false;
         };
 
         while (count($activeHandles) < $config->concurrency && $addHandle()) {
         }
 
-        /** @var array<int, CheckResult> $resultsByIndex */
-        $resultsByIndex = [];
         do {
             $multiStatus = curl_multi_exec($multiHandle, $runningCount);
-            if ($multiStatus !== CURLM_OK) {
+            if ($multiStatus !== CURLM_OK && $multiStatus !== CURLM_CALL_MULTI_PERFORM) {
                 break;
             }
             while (($info = curl_multi_info_read($multiHandle)) !== false) {
@@ -120,13 +242,19 @@ final class CurlMultiClient implements HttpClient
                 if (!$handle instanceof CurlHandle || !is_int($info['result'])) {
                     continue;
                 }
-                $state = $activeHandles[spl_object_id($handle)];
+                $active = $activeHandles[spl_object_id($handle)] ?? null;
                 unset($activeHandles[spl_object_id($handle)]);
-                $resultsByIndex[$state['index']] = $this->buildResult(
-                    $urls[$state['index']],
+                if ($active === null) {
+                    curl_multi_remove_handle($multiHandle, $handle);
+                    curl_close($handle);
+                    continue;
+                }
+                $resultsByIndex[$active['index']] = $this->buildResult(
+                    $states[$active['index']],
                     $handle,
                     $info['result'],
-                    $state['isTruncated'],
+                    $active['isTruncated'],
+                    $active['location'],
                 );
                 curl_multi_remove_handle($multiHandle, $handle);
                 curl_close($handle);
@@ -138,27 +266,64 @@ final class CurlMultiClient implements HttpClient
             }
         } while ($runningCount > 0 || $activeHandles !== []);
 
+        // Anything still active after an internal multi error gets a
+        // failure result instead of vanishing from the report.
+        foreach ($activeHandles as $activeState) {
+            $resultsByIndex[$activeState['index']] ??= $this->internalFailureResult($states[$activeState['index']]);
+            curl_multi_remove_handle($multiHandle, $activeState['handle']);
+            curl_close($activeState['handle']);
+        }
         curl_multi_close($multiHandle);
 
         return $resultsByIndex;
     }
 
     /**
-     * @param array<int, array{index: int, handle: CurlHandle, bytesRead: int, isTruncated: bool}> $activeHandles
+     * @param CheckState $state
+     */
+    private function blockedResult(CheckState $state, Config $config): ?CheckResult
+    {
+        $scheme = strtolower((string) parse_url($state->currentUrl, PHP_URL_SCHEME));
+        $host = parse_url($state->currentUrl, PHP_URL_HOST);
+        $error = null;
+        if (!in_array($scheme, ['http', 'https'], true) || !is_string($host) || $host === '') {
+            $error = 'Only http and https URLs are allowed.';
+        } elseif ($config->blockPrivateNetworks && $this->privateNetworkGuard->isBlockedUrl($state->currentUrl)) {
+            $error = 'Blocked by --block-private-networks: host is on a private network.';
+        }
+        if ($error === null) {
+            return null;
+        }
+
+        return new CheckResult(
+            url: $state->url,
+            finalUrl: $state->currentUrl,
+            statusCode: null,
+            responseTimeMs: 0,
+            error: $error,
+            attempts: 0,
+            sslDaysRemaining: null,
+            status: CheckStatus::Failed,
+            isSlow: false,
+        );
+    }
+
+    /**
+     * @param CheckState $state
+     * @param array<int, array{index: int, handle: CurlHandle, bytesRead: int,
+     *      isTruncated: bool, location: ?string}> $activeHandles
      *
      * @return array<int, mixed>
      */
-    private function buildOptions(
-        string $url,
-        string $method,
-        Config $config,
-        CurlHandle $handle,
-        array &$activeHandles,
-    ): array {
+    private function buildOptions(CheckState $state, Config $config, array &$activeHandles): array
+    {
         $options = [
             CURLOPT_RETURNTRANSFER => false,
             CURLOPT_WRITEFUNCTION => function (CurlHandle $curlHandle, string $chunk) use (&$activeHandles): int {
                 $handleId = spl_object_id($curlHandle);
+                if (!isset($activeHandles[$handleId])) {
+                    return strlen($chunk);
+                }
                 $activeHandles[$handleId]['bytesRead'] += strlen($chunk);
                 if ($activeHandles[$handleId]['bytesRead'] > self::MAX_RESPONSE_BYTES) {
                     $activeHandles[$handleId]['isTruncated'] = true;
@@ -168,23 +333,30 @@ final class CurlMultiClient implements HttpClient
 
                 return strlen($chunk);
             },
-            CURLOPT_FOLLOWLOCATION => $config->maxRedirects > 0,
-            CURLOPT_MAXREDIRS => $config->maxRedirects,
-            // Redirect targets are held to http and https too, not just the first URL.
+            CURLOPT_HEADERFUNCTION => function (CurlHandle $curlHandle, string $header) use (&$activeHandles): int {
+                $handleId = spl_object_id($curlHandle);
+                if (isset($activeHandles[$handleId])
+                    && preg_match('/^Location:\s*(.+?)\s*$/i', trim($header), $matches) === 1) {
+                    $activeHandles[$handleId]['location'] = $matches[1];
+                }
+
+                return strlen($header);
+            },
+            // Redirects are followed by hand so each target can be checked
+            // for scheme and private-network rules before connecting.
+            CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_PROTOCOLS_STR => 'http,https',
-            CURLOPT_REDIR_PROTOCOLS_STR => 'http,https',
             CURLOPT_TIMEOUT => $config->timeoutSeconds,
             CURLOPT_CONNECTTIMEOUT => $config->connectTimeoutSeconds,
-            CURLOPT_USERAGENT => 'php-site-checker/3.0',
-            // TLS verification stays on; a checker that ignores bad certificates hides real problems.
+            CURLOPT_USERAGENT => $this->userAgent,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_CERTINFO => true,
         ];
-        if ($method === 'HEAD') {
+        if ($state->method === 'HEAD') {
             $options[CURLOPT_NOBODY] = true;
         }
-        $proxy = $this->proxyForUrl($url);
+        $proxy = $this->proxyResolver->proxyForUrl($state->currentUrl);
         if ($proxy !== null) {
             $options[CURLOPT_PROXY] = $proxy;
         }
@@ -192,87 +364,104 @@ final class CurlMultiClient implements HttpClient
         return $options;
     }
 
-    private function buildResult(string $url, CurlHandle $handle, int $curlResult, bool $isTruncated): CheckResult
-    {
+    /**
+     * @param CheckState $state
+     */
+    private function buildResult(
+        CheckState $state,
+        CurlHandle $handle,
+        int $curlResult,
+        bool $isTruncated,
+        ?string $location,
+    ): CheckResult {
         $statusCode = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
         $finalUrl = (string) curl_getinfo($handle, CURLINFO_EFFECTIVE_URL);
+        $finalUrl = $finalUrl !== '' ? $finalUrl : $state->currentUrl;
         $responseTimeMs = (int) round((float) curl_getinfo($handle, CURLINFO_TOTAL_TIME) * 1000);
         $error = null;
+        $failureReason = null;
+        $isRedirect = in_array($statusCode, [301, 302, 303, 307, 308], true) && $location !== null;
         if ($curlResult !== CURLE_OK) {
-            // Hitting the body cap is our own limit, not a site failure, when a status was received.
-            if (!($isTruncated && $statusCode > 0)) {
+            // A truncated body does not stop a redirect: headers already arrived.
+            if (!($isTruncated && $isRedirect)) {
                 $error = curl_error($handle);
                 if ($error === '') {
                     $error = 'Request failed.';
                 }
-                $error = $this->maskError($error, $url);
+                $error = $this->maskError($error, $state->currentUrl);
+                if ($isTruncated) {
+                    $error = 'Response body exceeded the 1 MB read limit.';
+                    $failureReason = $error;
+                }
             }
+        }
+        if ($error === null && $isRedirect) {
+            $failureReason = 'redirect:' . $this->resolveRedirectUrl($state->currentUrl, (string) $location);
+        }
+        $certificate = $this->certificateInspector->inspect(
+            curl_getinfo($handle, CURLINFO_CERTINFO),
+            $finalUrl,
+        );
+        if ($certificate['isNotYetValid']) {
+            $failureReason = 'SSL certificate is not valid yet.';
         }
 
         return new CheckResult(
-            url: $url,
-            finalUrl: $finalUrl !== '' ? $finalUrl : $url,
+            url: $state->url,
+            finalUrl: $finalUrl,
             statusCode: $statusCode > 0 ? $statusCode : null,
             responseTimeMs: $responseTimeMs,
             error: $error,
             attempts: 1,
-            sslDaysRemaining: $this->certificateInspector->daysRemaining(
-                curl_getinfo($handle, CURLINFO_CERTINFO),
-                $finalUrl !== '' ? $finalUrl : $url,
-            ),
-            status: CheckStatus::Ok,
+            sslDaysRemaining: $certificate['daysRemaining'],
+            status: CheckStatus::Failed,
             isSlow: false,
+            curlErrorNumber: $curlResult,
+            isBodyTruncated: $isTruncated && !$isRedirect,
+            failureReason: $failureReason,
         );
     }
 
-
-    private function withAttemptCount(CheckResult $result, int $attempts): CheckResult
+    private function resolveRedirectUrl(string $currentUrl, string $location): string
     {
-        return new CheckResult(
-            $result->url,
-            $result->finalUrl,
-            $result->statusCode,
-            $result->responseTimeMs,
-            $result->error,
-            $attempts,
-            $result->sslDaysRemaining,
-            $result->status,
-            $result->isSlow,
-        );
+        $location = trim($location);
+        if (preg_match('#^[a-z][a-z0-9+.-]*://#i', $location) === 1
+            || preg_match('#^[a-z][a-z0-9+.-]*:#i', $location) === 1) {
+            return $location;
+        }
+        $parts = parse_url($currentUrl);
+        if ($parts === false || !isset($parts['scheme'], $parts['host'])) {
+            return $location;
+        }
+        $authority = $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '');
+        if (str_starts_with($location, '//')) {
+            return $parts['scheme'] . ':' . $location;
+        }
+        if (str_starts_with($location, '/')) {
+            return $parts['scheme'] . '://' . $authority . $location;
+        }
+        $path = $parts['path'] ?? '/';
+        $directory = str_ends_with($path, '/') ? $path : substr($path, 0, (int) strrpos($path, '/') + 1);
+
+        return $parts['scheme'] . '://' . $authority . $directory . $location;
     }
 
     private function maskError(string $error, string $url): string
     {
-        $password = parse_url($url, PHP_URL_PASS);
-        if (is_string($password) && $password !== '') {
-            $error = str_replace($password, '***', $error);
-        }
-        $user = parse_url($url, PHP_URL_USER);
-        if (is_string($user) && $user !== '') {
-            $error = str_replace($user . ':', '***:', $error);
-        }
-
-        return $error;
-    }
-
-    private function proxyForUrl(string $url): ?string
-    {
-        $proxy = getenv('https_proxy') ?: getenv('HTTPS_PROXY') ?: getenv('http_proxy') ?: getenv('HTTP_PROXY');
-        if (!is_string($proxy) || $proxy === '') {
-            return null;
-        }
-        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
-        $noProxy = getenv('no_proxy') ?: getenv('NO_PROXY') ?: '';
-        foreach (explode(',', (string) $noProxy) as $entry) {
-            $entry = strtolower(trim($entry));
-            if ($entry !== '' && ($host === $entry || str_ends_with($host, '.' . ltrim($entry, '.')))) {
-                return null;
+        foreach ([$url, $this->proxyResolver->proxyForUrl($url) ?? ''] as $secretUrl) {
+            if ($secretUrl === '') {
+                continue;
+            }
+            $password = parse_url($secretUrl, PHP_URL_PASS);
+            if (is_string($password) && $password !== '') {
+                $error = str_replace([$password, urldecode($password)], '***', $error);
+            }
+            $user = parse_url($secretUrl, PHP_URL_USER);
+            if (is_string($user) && $user !== '') {
+                $error = str_replace($user . ':', '***:', $error);
             }
         }
-        if ($host === 'localhost' || $host === '127.0.0.1' || $host === '::1') {
-            return null;
-        }
 
-        return $proxy;
+        return CheckResult::cleanText($error);
     }
 }

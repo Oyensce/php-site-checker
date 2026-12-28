@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.1.0
+
+- Fixed results that could vanish or attach to the wrong URL on internal cURL errors.
+- A `.env` file in the working folder now only sets AI variables.
+- AI analysis runs only with `--ai`; its key, base URL, and model never come from JSON config.
+- Query strings and credentials are masked in all reports; `--show-query` shows the query with secret-looking values still masked.
+- Terminal control characters are stripped from all output.
+- Retries cover connection failures, timeouts, and 5xx only; the HEAD fallback uses no retry quota.
+- A truncated response body fails the check but no longer stops redirects.
+- Proxy handling is shared, per scheme, with full `no_proxy` rules in both clients.
+- Invalid options and environment values end with exit code 2 and a clear message.
+- Added `--block-private-networks`, `--sitemap` input with index support, a PHAR build with SHA-256 checksum in CI, and a Docker CI job.
+- Documentation rewritten where it disagreed with the code.
+
 ## 3.0.0
 
 - Rebuilt the single script as a Composer project with PSR-4 classes under `Oyensce\SiteChecker`.

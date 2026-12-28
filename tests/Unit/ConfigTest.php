@@ -77,13 +77,12 @@ final class ConfigTest extends TestCase
             putenv('SITE_CHECKER_AI_MODEL=env-model');
             $values = $environmentFile->resolveAiValues(
                 ['SITE_CHECKER_AI_BASE_URL' => 'https://dotenv.example/v1'],
-                ['aiBaseUrl' => 'https://config.example/v1', 'aiModel' => 'config-model'],
             );
             self::assertSame('env-key', $values['aiApiKey'] ?? null);
             self::assertArrayNotHasKey('aiBaseUrl', $values);
             self::assertSame('env-model', $values['aiModel'] ?? null);
 
-            // Key from .env: base URL from the config file must be ignored.
+            // Key from .env without a base URL stays incomplete.
             putenv('SITE_CHECKER_AI_API_KEY');
             putenv('SITE_CHECKER_AI_MODEL');
             $values = $environmentFile->resolveAiValues(
@@ -91,7 +90,6 @@ final class ConfigTest extends TestCase
                     'SITE_CHECKER_AI_API_KEY' => 'dotenv-key',
                     'SITE_CHECKER_AI_MODEL' => 'dotenv-model',
                 ],
-                ['aiBaseUrl' => 'https://config.example/v1'],
             );
             self::assertSame('dotenv-key', $values['aiApiKey'] ?? null);
             self::assertArrayNotHasKey('aiBaseUrl', $values);
@@ -103,7 +101,6 @@ final class ConfigTest extends TestCase
                     'SITE_CHECKER_AI_API_KEY' => 'dotenv-key',
                     'SITE_CHECKER_AI_MODEL' => 'dotenv-model',
                 ],
-                ['aiBaseUrl' => 'https://config.example/v1', 'aiApiKey' => 'config-key'],
             );
             self::assertSame('https://dotenv.example/v1', $values['aiBaseUrl'] ?? null);
             self::assertSame('dotenv-key', $values['aiApiKey'] ?? null);

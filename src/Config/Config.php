@@ -34,6 +34,9 @@ final readonly class Config
         public ?string $aiBaseUrl = null,
         public ?string $aiApiKey = null,
         public ?string $aiModel = null,
+        public bool $showQuery = false,
+        public bool $blockPrivateNetworks = false,
+        public int $sitemapMaxUrls = 5000,
     ) {
         $this->validate();
     }
@@ -47,12 +50,22 @@ final readonly class Config
      */
     public static function fromValues(array $fileValues, array $cliValues, array $environmentValues = []): self
     {
+        // AI runs only with --ai, and its key never comes from a JSON file.
+        foreach (['ai', 'aiDryRun', 'aiBaseUrl', 'aiApiKey', 'aiModel'] as $forbiddenKey) {
+            if (array_key_exists($forbiddenKey, $fileValues)) {
+                throw new InvalidArgumentException(
+                    "Config key '{$forbiddenKey}' is not allowed in a config file. "
+                    . 'Use --ai on the command line and environment variables for AI settings.',
+                );
+            }
+        }
         // Priority: CLI options, then environment, then config file, then defaults.
         $values = array_merge($fileValues, $environmentValues, $cliValues);
         $knownKeys = [
             'concurrency', 'timeout', 'connectTimeout', 'maxRedirects', 'retries', 'method',
             'expectStatus', 'maxTime', 'format', 'output', 'sslWarnDays', 'quiet', 'noColor',
             'ai', 'aiDryRun', 'aiLanguage', 'aiTimeout', 'aiBaseUrl', 'aiApiKey', 'aiModel',
+            'showQuery', 'blockPrivateNetworks', 'sitemapMaxUrls',
         ];
         foreach (array_keys($values) as $key) {
             if (!in_array($key, $knownKeys, true)) {
@@ -83,6 +96,9 @@ final readonly class Config
             aiBaseUrl: self::readNullableString($values, 'aiBaseUrl'),
             aiApiKey: self::readNullableString($values, 'aiApiKey'),
             aiModel: self::readNullableString($values, 'aiModel'),
+            showQuery: self::readBool($values, 'showQuery'),
+            blockPrivateNetworks: self::readBool($values, 'blockPrivateNetworks'),
+            sitemapMaxUrls: self::readInt($values, 'sitemapMaxUrls', 5000),
         );
     }
 
@@ -93,11 +109,11 @@ final readonly class Config
                 '--concurrency must be between 1 and ' . self::MAX_CONCURRENCY . '.',
             );
         }
-        if ($this->timeoutSeconds < 1) {
-            throw new InvalidArgumentException('--timeout must be at least 1 second.');
+        if ($this->timeoutSeconds < 1 || $this->timeoutSeconds > 300) {
+            throw new InvalidArgumentException('--timeout must be between 1 and 300 seconds.');
         }
-        if ($this->connectTimeoutSeconds < 1) {
-            throw new InvalidArgumentException('--connect-timeout must be at least 1 second.');
+        if ($this->connectTimeoutSeconds < 1 || $this->connectTimeoutSeconds > 60) {
+            throw new InvalidArgumentException('--connect-timeout must be between 1 and 60 seconds.');
         }
         if ($this->maxRedirects < 0 || $this->maxRedirects > 20) {
             throw new InvalidArgumentException('--max-redirects must be between 0 and 20.');
@@ -111,17 +127,23 @@ final readonly class Config
         if (!in_array($this->format, ['table', 'json', 'csv', 'junit'], true)) {
             throw new InvalidArgumentException('--format must be table, json, csv, or junit.');
         }
-        if ($this->maxTimeMs !== null && $this->maxTimeMs < 1) {
-            throw new InvalidArgumentException('--max-time must be at least 1 millisecond.');
+        if ($this->maxTimeMs !== null && ($this->maxTimeMs < 1 || $this->maxTimeMs > 300000)) {
+            throw new InvalidArgumentException('--max-time must be between 1 and 300000 milliseconds.');
         }
-        if ($this->sslWarnDays < 0) {
-            throw new InvalidArgumentException('--ssl-warn-days must be 0 or more.');
+        if ($this->sslWarnDays < 0 || $this->sslWarnDays > 3650) {
+            throw new InvalidArgumentException('--ssl-warn-days must be between 0 and 3650.');
+        }
+        if ($this->outputPath !== null && trim($this->outputPath) === '') {
+            throw new InvalidArgumentException('--output needs a file path, for example --output=report.json.');
+        }
+        if ($this->sitemapMaxUrls < 1 || $this->sitemapMaxUrls > 50000) {
+            throw new InvalidArgumentException('--sitemap-max-urls must be between 1 and 50000.');
         }
         if (!in_array($this->aiLanguage, ['en', 'id'], true)) {
             throw new InvalidArgumentException('--ai-language must be en or id.');
         }
-        if ($this->aiTimeoutSeconds < 1) {
-            throw new InvalidArgumentException('--ai-timeout must be at least 1 second.');
+        if ($this->aiTimeoutSeconds < 1 || $this->aiTimeoutSeconds > 300) {
+            throw new InvalidArgumentException('--ai-timeout must be between 1 and 300 seconds.');
         }
         foreach ($this->expectStatus as $statusCode) {
             if ($statusCode < 100 || $statusCode > 599) {

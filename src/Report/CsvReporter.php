@@ -19,7 +19,7 @@ final class CsvReporter implements Reporter
             'url', 'final_url', 'status', 'time_ms', 'error', 'attempts', 'ssl_days_remaining', 'result', 'slow',
         ], ',', '"', '');
         foreach ($results as $result) {
-            $row = $result->toArray();
+            $row = $result->toArray($config->showQuery);
             fputcsv($stream, [
                 $this->neutralizeCell($row['url']),
                 $this->neutralizeCell($row['final_url']),
@@ -42,7 +42,10 @@ final class CsvReporter implements Reporter
     // A leading =, +, -, or @ can run as a formula when the CSV is opened in a spreadsheet.
     private function neutralizeCell(string $cell): string
     {
-        if ($cell !== '' && in_array($cell[0], ['=', '+', '-', '@'], true)) {
+        $cell = CheckResult::cleanText($cell);
+        // Spreadsheets trim leading spaces and tabs before reading a formula.
+        $trimmed = ltrim($cell, " \t");
+        if ($trimmed !== '' && in_array($trimmed[0], ['=', '+', '-', '@'], true)) {
             return "'" . $cell;
         }
 

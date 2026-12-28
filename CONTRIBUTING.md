@@ -1,6 +1,6 @@
 # Contributing
 
-Use PHP 8.3 or newer. Install dependencies, then run every check before you open a pull request.
+Use PHP 8.3 or newer. Install dependencies, then run every check before you open a pull request:
 
 ```bash
 composer install
@@ -11,6 +11,6 @@ composer validate --strict
 composer audit
 ```
 
-Write tests for new behavior. Tests must not use the internet or a real AI provider. Use the local servers in `tests/Fixtures/server.php`.
+Work on a branch, keep commits small with plain short messages, and write a test for every behavior change. Tests must not use the internet or a real AI provider; use the local servers in `tests/Fixtures/server.php`.
 
-Keep names plain and clear. Do not put tokens, passwords, personal email addresses, or phone numbers in code, tests, docs, or commit messages.
+Keep names plain and clear. Do not put tokens, passwords, personal email addresses, or phone numbers in code, tests, docs, or commit messages. New technology only when it solves a real problem; the runtime stays free of third-party dependencies.
