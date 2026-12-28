@@ -131,7 +131,7 @@ final class AiIntegrationTest extends TestCase
 
     public function testAiErrorsKeepExitCodeAndHideKey(): void
     {
-        foreach (['model-401', 'model-429', 'model-500', 'model-malformed'] as $modelName) {
+        foreach (['model-401', 'model-429', 'model-500', 'model-malformed', 'model-big-reply'] as $modelName) {
             $run = $this->runCli(['--ai', '--no-color'], self::$baseUrl . "/missing\n", $this->aiEnvironment($modelName));
             self::assertSame(1, $run['exitCode'], $modelName);
             self::assertStringContainsString('Warning: AI analysis unavailable.', $run['stderr'], $modelName);
@@ -174,7 +174,7 @@ final class AiIntegrationTest extends TestCase
         );
         file_put_contents(
             $workingDirectory . '/site-checker.json',
-            json_encode(['aiBaseUrl' => self::$baseUrl, 'aiModel' => 'fake-model']),
+            json_encode(['timeout' => 5]),
         );
         try {
             $run = $this->runCli(

@@ -40,6 +40,47 @@ if ($requestPath === '/head405') {
     return true;
 }
 
+if ($requestPath === '/big') {
+    http_response_code(200);
+    echo str_repeat('x', 1100000);
+    return true;
+}
+if ($requestPath === '/redirect-big') {
+    header('Location: /ok', true, 302);
+    echo str_repeat('x', 1100000);
+    return true;
+}
+if ($requestPath === '/redirect-ftp') {
+    header('Location: ftp://127.0.0.1/file', true, 302);
+    return true;
+}
+if ($requestPath === '/head405error') {
+    if ($requestMethod === 'HEAD') {
+        http_response_code(405);
+        return true;
+    }
+    http_response_code(500);
+    echo "error\n";
+    return true;
+}
+if ($requestPath === '/sitemap.xml') {
+    header('Content-Type: application/xml');
+    $host = $_SERVER['HTTP_HOST'] ?? '127.0.0.1';
+    echo '<?xml version="1.0" encoding="UTF-8"?>'
+        . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        . "<url><loc>http://{$host}/ok</loc></url>"
+        . "<url><loc>http://{$host}/missing</loc></url></urlset>";
+    return true;
+}
+if ($requestPath === '/sitemap-index.xml') {
+    header('Content-Type: application/xml');
+    $host = $_SERVER['HTTP_HOST'] ?? '127.0.0.1';
+    echo '<?xml version="1.0" encoding="UTF-8"?>'
+        . '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        . "<sitemap><loc>http://{$host}/sitemap.xml</loc></sitemap></sitemapindex>";
+    return true;
+}
+
 if ($requestPath === '/chat/completions') {
     $requestBody = (string) file_get_contents('php://input');
     $decodedBody = json_decode($requestBody, true);
@@ -63,6 +104,10 @@ if ($requestPath === '/chat/completions') {
     }
     if (str_contains($modelName, 'slow')) {
         sleep(3);
+    }
+    if (str_contains($modelName, 'big-reply')) {
+        echo json_encode(['choices' => [['message' => ['content' => str_repeat('x', 300000)]]]]);
+        return true;
     }
     if (str_contains($modelName, 'malformed')) {
         echo 'not json at all';

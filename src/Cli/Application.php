@@ -14,6 +14,7 @@ use Oyensce\SiteChecker\Config\Config;
 use Oyensce\SiteChecker\Config\ConfigLoader;
 use Oyensce\SiteChecker\Config\EnvironmentFile;
 use Oyensce\SiteChecker\Http\CurlMultiClient;
+use Oyensce\SiteChecker\Input\SitemapReader;
 use Oyensce\SiteChecker\Input\UrlListReader;
 use Oyensce\SiteChecker\Report\CsvReporter;
 use Oyensce\SiteChecker\Report\JsonReporter;
@@ -29,7 +30,8 @@ final class Application
         private readonly ArgumentParser $argumentParser = new ArgumentParser(),
         private readonly ConfigLoader $configLoader = new ConfigLoader(),
         private readonly UrlListReader $urlListReader = new UrlListReader(),
-        private readonly Checker $checker = new Checker(new CurlMultiClient()),
+        private readonly Checker $checker = new Checker(new CurlMultiClient(userAgent: 'php-site-checker/' . self::VERSION)),
+        private readonly SitemapReader $sitemapReader = new SitemapReader(),
         private readonly EnvironmentFile $environmentFile = new EnvironmentFile(),
         private readonly PromptBuilder $promptBuilder = new PromptBuilder(),
         private readonly AnalysisClient $analysisClient = new OpenAiCompatibleClient(),
@@ -61,12 +63,10 @@ final class Application
                 ? []
                 : $this->configLoader->load($parsed['configPath']);
             $dotenvValues = $this->environmentFile->load(getcwd() . '/.env');
-            $environmentValues = $this->environmentFile->configValues($dotenvValues);
-            // AI key, base URL, and model come from one source only. Strip
-            // them from the config file values so they cannot mix with a
-            // key from the environment or .env file.
-            $aiValues = $this->environmentFile->resolveAiValues($dotenvValues, $fileValues);
-            unset($fileValues['aiBaseUrl'], $fileValues['aiApiKey'], $fileValues['aiModel']);
+            $environmentValues = $this->environmentFile->configValues();
+            // AI key, base URL, and model come from one source only:
+            // the real environment or the .env file, never JSON config.
+            $aiValues = $this->environmentFile->resolveAiValues($dotenvValues);
             $config = Config::fromValues(
                 $fileValues,
                 $parsed['options'],
@@ -74,19 +74,30 @@ final class Application
             );
 
             $inputPath = $parsed['inputPath'];
-            if ($inputPath === null && stream_isatty($stdinStream)) {
+            if ($parsed['sitemapPath'] !== null && $inputPath !== null) {
+                throw new InvalidArgumentException(
+                    'Give either a URL file or --sitemap, not both.',
+                );
+            }
+            if ($inputPath === null && $parsed['sitemapPath'] === null && stream_isatty($stdinStream)) {
                 throw new InvalidArgumentException(
                     'No URL file given. Pass a file path, or pipe URLs in, for example: '
                     . 'echo https://example.com | php bin/site-checker',
                 );
             }
-            $urls = $this->urlListReader->read($inputPath, $stdinStream);
+            $urls = $parsed['sitemapPath'] !== null
+                ? $this->sitemapReader->read(
+                    $parsed['sitemapPath'],
+                    $config->sitemapMaxUrls,
+                    $config->blockPrivateNetworks,
+                )
+                : $this->urlListReader->read($inputPath, $stdinStream);
             $outcome = $this->checker->check($urls, $config);
             $report = $this->reporterFor($config, $stdoutStream)
                 ->render($outcome['results'], $outcome['summary'], $config);
 
             if ($config->outputPath !== null) {
-                if (file_put_contents($config->outputPath, $report) === false) {
+                if (@file_put_contents($config->outputPath, $report) === false) {
                     throw new InvalidArgumentException(
                         "Cannot write report to '{$config->outputPath}'. Check the folder given to --output.",
                     );
@@ -100,8 +111,8 @@ final class Application
             return $outcome['summary']['failed'] > 0
                 ? ExitCode::Failure->value
                 : ExitCode::Success->value;
-        } catch (InvalidArgumentException $exception) {
-            fwrite($stderrStream, 'Error: ' . $exception->getMessage() . "\n");
+        } catch (InvalidArgumentException | \ValueError $exception) {
+            fwrite($stderrStream, 'Error: ' . \Oyensce\SiteChecker\Check\CheckResult::cleanText($exception->getMessage()) . "\n");
 
             return ExitCode::Usage->value;
         }
@@ -197,6 +208,12 @@ final class Application
           --json              Same as --format=json.
           --output=FILE       Write the report to a file instead of stdout.
           --ssl-warn-days=N   Fail when the SSL certificate has N days or fewer left. Default 30.
+          --sitemap=FILE|URL  Read page URLs from a sitemap.xml file or URL.
+          --sitemap-max-urls=N
+                              Most URLs to take from a sitemap. Default 5000.
+          --show-query        Show query strings in reports (secrets still masked).
+          --block-private-networks
+                              Refuse hosts on private or reserved networks.
           --config=FILE       JSON config file. CLI options win over config values.
           --ai                Ask an AI provider about failed, slow, or expiring URLs.
           --ai-dry-run        Print the AI payload and send nothing.

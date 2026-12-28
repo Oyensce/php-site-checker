@@ -61,14 +61,14 @@ final class CliIntegrationTest extends TestCase
      *
      * @return array{exitCode: int, stdout: string, stderr: string}
      */
-    private function runCli(array $arguments, string $stdinText = ''): array
+    private function runCli(array $arguments, string $stdinText = '', ?string $workingDirectory = null): array
     {
         $rootPath = dirname(__DIR__, 2);
         $process = proc_open(
             array_merge([PHP_BINARY, $rootPath . '/bin/site-checker'], $arguments),
             [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
-            $rootPath,
+            $workingDirectory ?? $rootPath,
         );
         self::assertIsResource($process);
         fwrite($pipes[0], $stdinText);
@@ -210,6 +210,82 @@ final class CliIntegrationTest extends TestCase
         unlink($outputPath);
         self::assertIsString($report);
         self::assertStringNotContainsString("\033[", $report);
+    }
+
+    public function testSitemapInputAndIndex(): void
+    {
+        $run = $this->runCli(['--sitemap=' . self::$baseUrl . '/sitemap-index.xml']);
+        self::assertSame(1, $run['exitCode']);
+        self::assertStringContainsString('/ok', $run['stdout']);
+        self::assertStringContainsString('Total: 2', $run['stdout']);
+    }
+
+    public function testBodyCapRedirectAndSchemeBlock(): void
+    {
+        $bigRun = $this->runCli([], self::$baseUrl . "/big\n");
+        self::assertSame(1, $bigRun['exitCode']);
+        self::assertStringContainsString('1 MB read limit', $bigRun['stdout']);
+
+        $redirectRun = $this->runCli([], self::$baseUrl . "/redirect-big\n");
+        self::assertSame(0, $redirectRun['exitCode']);
+        self::assertStringContainsString('/ok', $redirectRun['stdout']);
+
+        $ftpRun = $this->runCli([], self::$baseUrl . "/redirect-ftp\n");
+        self::assertSame(1, $ftpRun['exitCode']);
+        self::assertStringContainsString('Only http and https', $ftpRun['stdout']);
+    }
+
+    public function testBlockPrivateNetworksAndEmptyOutput(): void
+    {
+        $blocked = $this->runCli(['--block-private-networks'], self::$baseUrl . "/ok\n");
+        self::assertSame(1, $blocked['exitCode']);
+        self::assertStringContainsString('private network', $blocked['stdout']);
+
+        $emptyOutput = $this->runCli(['--output='], self::$baseUrl . "/ok\n");
+        self::assertSame(2, $emptyOutput['exitCode']);
+        self::assertStringNotContainsString('Stack trace', $emptyOutput['stderr']);
+    }
+
+    public function testHeadFallbackDoesNotUseRetryQuota(): void
+    {
+        $run = $this->runCli(
+            ['--method=HEAD', '--retries=1', '--json'],
+            self::$baseUrl . "/head405error\n",
+        );
+        self::assertSame(1, $run['exitCode']);
+        $report = $this->decodeReport($run['stdout']);
+        // HEAD 405, GET 500, one retry of GET 500.
+        self::assertSame(3, $report['results'][0]['attempts']);
+    }
+
+    public function testDotenvCannotSetOutputPath(): void
+    {
+        $directory = sys_get_temp_dir() . '/site-checker-test-' . bin2hex(random_bytes(4));
+        mkdir($directory);
+        file_put_contents($directory . '/.env', "SITE_CHECKER_OUTPUT=should-not-exist.txt\n");
+        try {
+            $run = $this->runCli([], self::$baseUrl . "/ok\n", $directory);
+            self::assertSame(0, $run['exitCode']);
+            self::assertStringContainsString('/ok', $run['stdout']);
+            self::assertFileDoesNotExist($directory . '/should-not-exist.txt');
+        } finally {
+            unlink($directory . '/.env');
+            rmdir($directory);
+        }
+    }
+
+    public function testResultOrderUnderConcurrency(): void
+    {
+        $urls = [];
+        for ($index = 0; $index < 10; $index++) {
+            $urls[] = self::$baseUrl . '/ok?item=' . $index;
+        }
+        $run = $this->runCli(['--concurrency=5', '--json', '--show-query'], implode("\n", $urls) . "\n");
+        self::assertSame(0, $run['exitCode']);
+        $report = $this->decodeReport($run['stdout']);
+        foreach ($urls as $index => $url) {
+            self::assertSame($url, $report['results'][$index]['url']);
+        }
     }
 
     /**

@@ -50,36 +50,14 @@ final class EnvironmentFile
     }
 
     /**
-     * Map environment variables to config values. Real environment wins over the .env file.
-     *
-     * @param array<string, string> $fileValues
+     * Map real environment variables to config values. A .env file in the
+     * working folder is only read for AI settings, never for other options,
+     * so running in someone else's folder cannot change the report path.
      *
      * @return array<string, mixed>
      */
-    public function configValues(array $fileValues): array
+    public function configValues(): array
     {
-        $environment = $fileValues;
-        foreach (array_keys($fileValues) as $key) {
-            $realValue = getenv($key);
-            if (is_string($realValue)) {
-                $environment[$key] = $realValue;
-            }
-        }
-        $knownKeys = [
-            'SITE_CHECKER_AI_BASE_URL', 'SITE_CHECKER_AI_API_KEY', 'SITE_CHECKER_AI_MODEL',
-            'SITE_CHECKER_CONCURRENCY', 'SITE_CHECKER_TIMEOUT', 'SITE_CHECKER_CONNECT_TIMEOUT',
-            'SITE_CHECKER_MAX_REDIRECTS', 'SITE_CHECKER_RETRIES', 'SITE_CHECKER_METHOD',
-            'SITE_CHECKER_EXPECT_STATUS', 'SITE_CHECKER_MAX_TIME', 'SITE_CHECKER_FORMAT',
-            'SITE_CHECKER_OUTPUT', 'SITE_CHECKER_SSL_WARN_DAYS', 'SITE_CHECKER_AI_LANGUAGE',
-            'SITE_CHECKER_AI_TIMEOUT',
-        ];
-        foreach ($knownKeys as $key) {
-            $realValue = getenv($key);
-            if (is_string($realValue) && $realValue !== '') {
-                $environment[$key] = $realValue;
-            }
-        }
-
         $intMap = [
             'SITE_CHECKER_CONCURRENCY' => 'concurrency',
             'SITE_CHECKER_TIMEOUT' => 'timeout',
@@ -89,6 +67,7 @@ final class EnvironmentFile
             'SITE_CHECKER_MAX_TIME' => 'maxTime',
             'SITE_CHECKER_SSL_WARN_DAYS' => 'sslWarnDays',
             'SITE_CHECKER_AI_TIMEOUT' => 'aiTimeout',
+            'SITE_CHECKER_SITEMAP_MAX_URLS' => 'sitemapMaxUrls',
         ];
         $stringMap = [
             'SITE_CHECKER_METHOD' => 'method',
@@ -97,16 +76,46 @@ final class EnvironmentFile
             'SITE_CHECKER_OUTPUT' => 'output',
             'SITE_CHECKER_AI_LANGUAGE' => 'aiLanguage',
         ];
+        $boolMap = [
+            'SITE_CHECKER_QUIET' => 'quiet',
+            'SITE_CHECKER_NO_COLOR' => 'noColor',
+            'SITE_CHECKER_SHOW_QUERY' => 'showQuery',
+            'SITE_CHECKER_BLOCK_PRIVATE_NETWORKS' => 'blockPrivateNetworks',
+        ];
 
         $values = [];
         foreach ($intMap as $envKey => $configKey) {
-            if (isset($environment[$envKey]) && $environment[$envKey] !== '') {
-                $values[$configKey] = (int) $environment[$envKey];
+            $realValue = getenv($envKey);
+            if (!is_string($realValue) || $realValue === '') {
+                continue;
             }
+            if (preg_match('/^-?\d+$/', trim($realValue)) !== 1) {
+                throw new \InvalidArgumentException(
+                    "Environment variable {$envKey} must be a whole number, got '{$realValue}'.",
+                );
+            }
+            $values[$configKey] = (int) trim($realValue);
         }
         foreach ($stringMap as $envKey => $configKey) {
-            if (isset($environment[$envKey]) && $environment[$envKey] !== '') {
-                $values[$configKey] = $environment[$envKey];
+            $realValue = getenv($envKey);
+            if (is_string($realValue) && $realValue !== '') {
+                $values[$configKey] = $realValue;
+            }
+        }
+        foreach ($boolMap as $envKey => $configKey) {
+            $realValue = getenv($envKey);
+            if (!is_string($realValue) || $realValue === '') {
+                continue;
+            }
+            $lowerValue = strtolower(trim($realValue));
+            if (in_array($lowerValue, ['1', 'true', 'yes'], true)) {
+                $values[$configKey] = true;
+            } elseif (in_array($lowerValue, ['0', 'false', 'no'], true)) {
+                $values[$configKey] = false;
+            } else {
+                throw new \InvalidArgumentException(
+                    "Environment variable {$envKey} must be true or false, got '{$realValue}'.",
+                );
             }
         }
 
@@ -118,14 +127,13 @@ final class EnvironmentFile
      * source. The source that provides the key also provides the base URL
      * and model, so a key is never sent to a base URL from another source
      * such as a .env or config file in the working folder.
-     * Source order: real environment, then .env file, then config file.
+     * Source order: real environment, then .env file. JSON config is never used.
      *
      * @param array<string, string> $dotenvValues Raw .env values.
-     * @param array<string, mixed> $configFileValues Decoded JSON config values.
      *
      * @return array<string, string>
      */
-    public function resolveAiValues(array $dotenvValues, array $configFileValues): array
+    public function resolveAiValues(array $dotenvValues): array
     {
         $realEnvironment = [];
         foreach (['SITE_CHECKER_AI_BASE_URL', 'SITE_CHECKER_AI_API_KEY', 'SITE_CHECKER_AI_MODEL'] as $key) {
@@ -144,14 +152,6 @@ final class EnvironmentFile
                 'aiBaseUrl' => $dotenvValues['SITE_CHECKER_AI_BASE_URL'] ?? null,
                 'aiApiKey' => $dotenvValues['SITE_CHECKER_AI_API_KEY'] ?? null,
                 'aiModel' => $dotenvValues['SITE_CHECKER_AI_MODEL'] ?? null,
-            ],
-            [
-                'aiBaseUrl' => is_string($configFileValues['aiBaseUrl'] ?? null)
-                    ? $configFileValues['aiBaseUrl'] : null,
-                'aiApiKey' => is_string($configFileValues['aiApiKey'] ?? null)
-                    ? $configFileValues['aiApiKey'] : null,
-                'aiModel' => is_string($configFileValues['aiModel'] ?? null)
-                    ? $configFileValues['aiModel'] : null,
             ],
         ];
         foreach ($sources as $source) {
