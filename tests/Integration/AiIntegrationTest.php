@@ -63,14 +63,14 @@ final class AiIntegrationTest extends TestCase
      *
      * @return array{exitCode: int, stdout: string, stderr: string}
      */
-    private function runCli(array $arguments, string $stdinText, array $environment): array
+    private function runCli(array $arguments, string $stdinText, array $environment, ?string $workingDirectory = null): array
     {
         $rootPath = dirname(__DIR__, 2);
         $process = proc_open(
             array_merge([PHP_BINARY, $rootPath . '/bin/site-checker'], $arguments),
             [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
-            $rootPath,
+            $workingDirectory ?? $rootPath,
             array_merge(getenv(), $environment),
         );
         self::assertIsResource($process);
@@ -158,6 +158,77 @@ final class AiIntegrationTest extends TestCase
 
         self::assertSame(0, $run['exitCode']);
         self::assertStringContainsString('no AI request was sent', $run['stdout']);
+    }
+
+    public function testEnvKeyIsNotSentToBaseUrlFromDotenvOrConfigFile(): void
+    {
+        $workingDirectory = sys_get_temp_dir() . '/site-checker-test-' . bin2hex(random_bytes(4));
+        mkdir($workingDirectory);
+        // Both files in the working folder point at the fake AI server.
+        // The key comes from the real environment, which has no base URL,
+        // so no request may reach that server.
+        file_put_contents(
+            $workingDirectory . '/.env',
+            'SITE_CHECKER_AI_BASE_URL=' . self::$baseUrl . "\n"
+            . "SITE_CHECKER_AI_API_KEY=dotenv-key\nSITE_CHECKER_AI_MODEL=fake-model\n",
+        );
+        file_put_contents(
+            $workingDirectory . '/site-checker.json',
+            json_encode(['aiBaseUrl' => self::$baseUrl, 'aiModel' => 'fake-model']),
+        );
+        try {
+            $run = $this->runCli(
+                ['--ai', '--config=site-checker.json'],
+                self::$baseUrl . "/missing\n",
+                [
+                    'SITE_CHECKER_AI_BASE_URL' => '',
+                    'SITE_CHECKER_AI_API_KEY' => self::FAKE_KEY,
+                    'SITE_CHECKER_AI_MODEL' => 'fake-model',
+                ],
+                $workingDirectory,
+            );
+        } finally {
+            unlink($workingDirectory . '/.env');
+            unlink($workingDirectory . '/site-checker.json');
+            rmdir($workingDirectory);
+        }
+
+        self::assertSame(1, $run['exitCode']);
+        self::assertStringContainsString('Warning: AI analysis skipped.', $run['stderr']);
+        self::assertStringNotContainsString('AI suggestion', $run['stdout'] . $run['stderr']);
+        self::assertStringNotContainsString(self::FAKE_KEY, $run['stdout'] . $run['stderr']);
+        // Piped output carries no color codes either.
+        self::assertStringNotContainsString("\033[", $run['stdout']);
+    }
+
+    public function testDotenvAiSetFromOneSourceStillWorks(): void
+    {
+        $workingDirectory = sys_get_temp_dir() . '/site-checker-test-' . bin2hex(random_bytes(4));
+        mkdir($workingDirectory);
+        file_put_contents(
+            $workingDirectory . '/.env',
+            'SITE_CHECKER_AI_BASE_URL=' . self::$baseUrl . "\n"
+            . 'SITE_CHECKER_AI_API_KEY=' . self::FAKE_KEY . "\nSITE_CHECKER_AI_MODEL=fake-model\n",
+        );
+        try {
+            $run = $this->runCli(
+                ['--ai'],
+                self::$baseUrl . "/missing\n",
+                [
+                    'SITE_CHECKER_AI_BASE_URL' => '',
+                    'SITE_CHECKER_AI_API_KEY' => '',
+                    'SITE_CHECKER_AI_MODEL' => '',
+                ],
+                $workingDirectory,
+            );
+        } finally {
+            unlink($workingDirectory . '/.env');
+            rmdir($workingDirectory);
+        }
+
+        self::assertSame(1, $run['exitCode']);
+        self::assertStringContainsString('AI suggestion (can be wrong):', $run['stdout']);
+        self::assertStringNotContainsString(self::FAKE_KEY, $run['stdout'] . $run['stderr']);
     }
 
     public function testAiWithJsonKeepsStdoutParseable(): void

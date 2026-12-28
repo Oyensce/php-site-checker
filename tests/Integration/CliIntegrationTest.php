@@ -196,6 +196,22 @@ final class CliIntegrationTest extends TestCase
         self::assertStringContainsString('<testsuite', $report);
     }
 
+    public function testNoColorWhenPipedOrWrittenToFile(): void
+    {
+        $pipedRun = $this->runCli([], self::$baseUrl . "/ok\n");
+        self::assertSame(0, $pipedRun['exitCode']);
+        self::assertStringNotContainsString("\033[", $pipedRun['stdout']);
+
+        $outputPath = tempnam(sys_get_temp_dir(), 'report-');
+        self::assertNotFalse($outputPath);
+        $fileRun = $this->runCli(['--output=' . $outputPath], self::$baseUrl . "/ok\n");
+        self::assertSame(0, $fileRun['exitCode']);
+        $report = file_get_contents($outputPath);
+        unlink($outputPath);
+        self::assertIsString($report);
+        self::assertStringNotContainsString("\033[", $report);
+    }
+
     /**
      * @return array{results: list<array<string, mixed>>, summary: array<string, mixed>}
      */

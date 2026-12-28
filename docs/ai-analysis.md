@@ -15,6 +15,8 @@ php bin/site-checker urls.txt --ai
 
 The tool sends one POST request to `{base_url}/chat/completions`. The base URL must use https, except on localhost. Redirects are not followed. The key is sent only in the Authorization header. It is never a CLI argument and never printed.
 
+The base URL, API key, and model are read as one set from a single source: the real environment first, then a `.env` file, then the JSON config file. The source that provides the key also provides the base URL and model. If the key comes from the environment, a base URL in a `.env` or config file in the working folder is ignored, so the key is never sent to a base URL from another source. When the set from that source is incomplete, AI analysis is skipped with a warning.
+
 Options: `--ai-language=en` or `--ai-language=id`, and `--ai-timeout=SECONDS` with a default of 30.
 
 ## Data sent

@@ -78,6 +78,35 @@ final class ReporterTest extends TestCase
         self::assertStringNotContainsString('Total:', $output);
     }
 
+    public function testTableColorOnlyForTerminalOutput(): void
+    {
+        $previousNoColor = getenv('NO_COLOR');
+        putenv('NO_COLOR');
+        try {
+            $config = new Config();
+            self::assertTrue(TableReporter::resolveColorEnabled(true, false, $config));
+            self::assertFalse(TableReporter::resolveColorEnabled(false, false, $config));
+            self::assertFalse(TableReporter::resolveColorEnabled(true, true, $config));
+            self::assertFalse(TableReporter::resolveColorEnabled(true, false, new Config(noColor: true)));
+
+            putenv('NO_COLOR=1');
+            self::assertFalse(TableReporter::resolveColorEnabled(true, false, $config));
+            putenv('NO_COLOR');
+
+            $colored = (new TableReporter(true))->render($this->sampleResults(), $this->sampleSummary(), $config);
+            self::assertStringContainsString("\033[32m200\033[0m", $colored);
+
+            $plain = (new TableReporter())->render($this->sampleResults(), $this->sampleSummary(), $config);
+            self::assertStringNotContainsString("\033[", $plain);
+        } finally {
+            if ($previousNoColor === false) {
+                putenv('NO_COLOR');
+            } else {
+                putenv('NO_COLOR=' . $previousNoColor);
+            }
+        }
+    }
+
     public function testJsonIsMachineReadableAndMasked(): void
     {
         $output = (new JsonReporter())->render($this->sampleResults(), $this->sampleSummary(), new Config());

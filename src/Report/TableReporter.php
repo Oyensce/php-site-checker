@@ -8,9 +8,28 @@ use Oyensce\SiteChecker\Check\CheckResult;
 
 final class TableReporter implements Reporter
 {
+    public function __construct(
+        private readonly bool $shouldUseColor = false,
+    ) {}
+
+    /**
+     * Colors are only for a person reading a terminal. Piped output,
+     * --output files, --no-color, and NO_COLOR all disable them.
+     */
+    public static function resolveColorEnabled(
+        bool $isTerminalOutput,
+        bool $hasOutputFile,
+        \Oyensce\SiteChecker\Config\Config $config,
+    ): bool {
+        return $isTerminalOutput
+            && !$hasOutputFile
+            && !$config->noColor
+            && getenv('NO_COLOR') === false;
+    }
+
     public function render(array $results, array $summary, \Oyensce\SiteChecker\Config\Config $config): string
     {
-        $shouldUseColor = !$config->noColor && getenv('NO_COLOR') === false;
+        $shouldUseColor = $this->shouldUseColor;
         $lines = [];
         foreach ($results as $result) {
             $statusText = $result->statusCode === null ? 'FAILED' : (string) $result->statusCode;

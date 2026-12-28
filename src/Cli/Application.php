@@ -60,10 +60,18 @@ final class Application
             $fileValues = $parsed['configPath'] === null
                 ? []
                 : $this->configLoader->load($parsed['configPath']);
-            $environmentValues = $this->environmentFile->configValues(
-                $this->environmentFile->load(getcwd() . '/.env'),
+            $dotenvValues = $this->environmentFile->load(getcwd() . '/.env');
+            $environmentValues = $this->environmentFile->configValues($dotenvValues);
+            // AI key, base URL, and model come from one source only. Strip
+            // them from the config file values so they cannot mix with a
+            // key from the environment or .env file.
+            $aiValues = $this->environmentFile->resolveAiValues($dotenvValues, $fileValues);
+            unset($fileValues['aiBaseUrl'], $fileValues['aiApiKey'], $fileValues['aiModel']);
+            $config = Config::fromValues(
+                $fileValues,
+                $parsed['options'],
+                array_merge($environmentValues, $aiValues),
             );
-            $config = Config::fromValues($fileValues, $parsed['options'], $environmentValues);
 
             $inputPath = $parsed['inputPath'];
             if ($inputPath === null && stream_isatty($stdinStream)) {
@@ -74,7 +82,7 @@ final class Application
             }
             $urls = $this->urlListReader->read($inputPath, $stdinStream);
             $outcome = $this->checker->check($urls, $config);
-            $report = $this->reporterFor($config->format)
+            $report = $this->reporterFor($config, $stdoutStream)
                 ->render($outcome['results'], $outcome['summary'], $config);
 
             if ($config->outputPath !== null) {
@@ -144,13 +152,20 @@ final class Application
             . $this->redactor->stripControlCharacters($reply) . "\n");
     }
 
-    private function reporterFor(string $format): Reporter
+    /**
+     * @param resource $stdoutStream
+     */
+    private function reporterFor(Config $config, mixed $stdoutStream): Reporter
     {
-        return match ($format) {
+        return match ($config->format) {
             'json' => new JsonReporter(),
             'csv' => new CsvReporter(),
             'junit' => new JUnitReporter(),
-            default => new TableReporter(),
+            default => new TableReporter(TableReporter::resolveColorEnabled(
+                stream_isatty($stdoutStream),
+                $config->outputPath !== null,
+                $config,
+            )),
         };
     }
 

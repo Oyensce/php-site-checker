@@ -96,9 +96,6 @@ final class EnvironmentFile
             'SITE_CHECKER_FORMAT' => 'format',
             'SITE_CHECKER_OUTPUT' => 'output',
             'SITE_CHECKER_AI_LANGUAGE' => 'aiLanguage',
-            'SITE_CHECKER_AI_BASE_URL' => 'aiBaseUrl',
-            'SITE_CHECKER_AI_API_KEY' => 'aiApiKey',
-            'SITE_CHECKER_AI_MODEL' => 'aiModel',
         ];
 
         $values = [];
@@ -114,5 +111,58 @@ final class EnvironmentFile
         }
 
         return $values;
+    }
+
+    /**
+     * Resolve the AI base URL, API key, and model as one unit from a single
+     * source. The source that provides the key also provides the base URL
+     * and model, so a key is never sent to a base URL from another source
+     * such as a .env or config file in the working folder.
+     * Source order: real environment, then .env file, then config file.
+     *
+     * @param array<string, string> $dotenvValues Raw .env values.
+     * @param array<string, mixed> $configFileValues Decoded JSON config values.
+     *
+     * @return array<string, string>
+     */
+    public function resolveAiValues(array $dotenvValues, array $configFileValues): array
+    {
+        $realEnvironment = [];
+        foreach (['SITE_CHECKER_AI_BASE_URL', 'SITE_CHECKER_AI_API_KEY', 'SITE_CHECKER_AI_MODEL'] as $key) {
+            $realValue = getenv($key);
+            if (is_string($realValue) && $realValue !== '') {
+                $realEnvironment[$key] = $realValue;
+            }
+        }
+        $sources = [
+            [
+                'aiBaseUrl' => $realEnvironment['SITE_CHECKER_AI_BASE_URL'] ?? null,
+                'aiApiKey' => $realEnvironment['SITE_CHECKER_AI_API_KEY'] ?? null,
+                'aiModel' => $realEnvironment['SITE_CHECKER_AI_MODEL'] ?? null,
+            ],
+            [
+                'aiBaseUrl' => $dotenvValues['SITE_CHECKER_AI_BASE_URL'] ?? null,
+                'aiApiKey' => $dotenvValues['SITE_CHECKER_AI_API_KEY'] ?? null,
+                'aiModel' => $dotenvValues['SITE_CHECKER_AI_MODEL'] ?? null,
+            ],
+            [
+                'aiBaseUrl' => is_string($configFileValues['aiBaseUrl'] ?? null)
+                    ? $configFileValues['aiBaseUrl'] : null,
+                'aiApiKey' => is_string($configFileValues['aiApiKey'] ?? null)
+                    ? $configFileValues['aiApiKey'] : null,
+                'aiModel' => is_string($configFileValues['aiModel'] ?? null)
+                    ? $configFileValues['aiModel'] : null,
+            ],
+        ];
+        foreach ($sources as $source) {
+            if ($source['aiApiKey'] !== null && $source['aiApiKey'] !== '') {
+                return array_filter(
+                    $source,
+                    static fn(?string $value): bool => $value !== null && $value !== '',
+                );
+            }
+        }
+
+        return [];
     }
 }
