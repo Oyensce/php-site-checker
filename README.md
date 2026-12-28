@@ -33,7 +33,17 @@ docker build -t php-site-checker .
 echo https://example.com | docker run --rm -i php-site-checker
 ```
 
-As a single PHAR file, built by CI with a SHA-256 checksum file next to it:
+As a single PHAR file. Download `site-checker.phar` and
+`site-checker.phar.sha256` from the
+[latest release](https://github.com/Oyensce/php-site-checker/releases),
+then verify and run it:
+
+```bash
+sha256sum -c site-checker.phar.sha256
+php site-checker.phar urls.txt
+```
+
+Or build it from a clone:
 
 ```bash
 php -d phar.readonly=0 tools/build-phar.php site-checker.phar

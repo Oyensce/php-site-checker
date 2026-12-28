@@ -48,7 +48,14 @@ spl_autoload_register(static function (string $className): void {
     }
 });
 PHP);
-$phar->setStub($phar->createDefaultStub('bin/site-checker'));
+// A plain stub, not createDefaultStub: the default stub calls
+// Phar::interceptFileFuncs(), which makes relative paths resolve inside
+// the archive, so `php site-checker.phar urls.txt` could not read a URL
+// file sitting in the working folder.
+$phar->setStub(
+    "#!/usr/bin/env php\n<?php\nPhar::mapPhar('site-checker.phar');\n"
+    . "require 'phar://site-checker.phar/bin/site-checker';\n__HALT_COMPILER();\n",
+);
 $phar->setSignatureAlgorithm(Phar::SHA256);
 $phar->stopBuffering();
 chmod($outputPath, 0755);
