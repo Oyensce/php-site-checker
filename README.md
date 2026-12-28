@@ -1,141 +1,152 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+  <img src="docs/assets/logo.svg" alt="php-site-checker logo" width="96" height="96">
+</picture>
+
 # php-site-checker
 
-A PHP command line tool that checks HTTP status and response time for a list of URLs.
+Checks HTTP status and response time for a list of URLs, and fails the run when a page is down, slow, or close to SSL expiry.
 
-[![CI](https://github.com/Oyensce/php-site-checker/actions/workflows/ci.yml/badge.svg)](https://github.com/Oyensce/php-site-checker/actions/workflows/ci.yml)
+![PHP](https://img.shields.io/badge/PHP-8.3%2B-777bb4?style=flat)
+![License](https://img.shields.io/badge/license-MIT-green?style=flat)
+![Release](https://img.shields.io/badge/release-v3.1.0-blue?style=flat)
 
-Example output from a local test server:
+<img src="docs/assets/php.svg" alt="PHP" width="32" height="32"> <img src="docs/assets/composer.svg" alt="Composer" width="32" height="32"> <img src="docs/assets/docker.svg" alt="Docker" width="32" height="32"> <img src="docs/assets/github-actions.svg" alt="GitHub Actions" width="32" height="32">
 
-```text
-http://127.0.0.1:18080/ok	200	1 ms	http://127.0.0.1:18080/ok	ssl:-	ok
-http://127.0.0.1:18080/redirect	200	2 ms	http://127.0.0.1:18080/ok	ssl:-	ok
-Total: 2, success: 2, failed: 0, slow: 0, duration: 2 ms
+## Example
+
+```bash
+printf 'https://example.com\nhttps://example.com/missing-page\n' > urls.txt
+php site-checker.phar urls.txt
 ```
 
-It checks status only. It does not render JavaScript, read page content, or prove a 200 page is the right page. It keeps no history and sends no alerts by itself; run it from cron or CI for that.
+Real output (times vary):
 
-## Requirements
+```text
+https://example.com	200	480 ms	https://example.com/	ssl:755690d	ok
+https://example.com/missing-page	404	656 ms	https://example.com/missing-page	ssl:755690d	failed
+  error: HTTP status 404
+Total: 2, success: 1, failed: 1, slow: 0, duration: 660 ms
+```
 
-PHP 8.3 or newer with the cURL and JSON extensions. CI tests PHP 8.3, 8.4, 8.5, and 8.6. The tool itself has no third-party runtime dependencies.
+Exit code was 1 because one check failed. The `ssl:` column shows certificate days left. The check fails at 14 days or fewer by default.
 
 ## Installation
+
+Requirements: PHP 8.3 or newer with ext-curl and ext-json. No Composer packages at runtime.
+
+Download the current public release, v3.1.0:
+
+```bash
+curl -LO https://github.com/Oyensce/php-site-checker/releases/download/v3.1.0/site-checker.phar
+curl -LO https://github.com/Oyensce/php-site-checker/releases/download/v3.1.0/site-checker.phar.sha256
+sha256sum -c site-checker.phar.sha256
+php site-checker.phar --help
+```
+
+From source:
 
 ```bash
 git clone https://github.com/Oyensce/php-site-checker.git
 cd php-site-checker
 composer install --no-dev
-```
-
-With Docker:
-
-```bash
-docker build -t php-site-checker .
-echo https://example.com | docker run --rm -i php-site-checker
-```
-
-As a single PHAR file. Download `site-checker.phar` and
-`site-checker.phar.sha256` from the
-[latest release](https://github.com/Oyensce/php-site-checker/releases),
-then verify and run it:
-
-```bash
-sha256sum -c site-checker.phar.sha256
-php site-checker.phar urls.txt
-```
-
-Or build it from a clone:
-
-```bash
+php bin/site-checker --help
 php -d phar.readonly=0 tools/build-phar.php site-checker.phar
-php site-checker.phar examples/urls.txt
 ```
 
 ## Quick start
 
-Put one URL per line in a file. Blank lines and lines starting with `#` are ignored. Exact duplicate URLs are checked once.
-
 ```bash
-php bin/site-checker examples/urls.txt
-echo https://example.com | php bin/site-checker
-php bin/site-checker examples/urls.txt --json
-php bin/site-checker --sitemap=https://example.com/sitemap.xml
+php site-checker.phar urls.txt
+echo https://example.com | php site-checker.phar
+php site-checker.phar --sitemap=https://example.com/sitemap.xml
+php site-checker.phar urls.txt --format=json --output=report.json
 ```
 
-## AI analysis
+The URL file holds one URL per line. Blank lines and `#` comments are ignored.
 
-AI analysis is off by default and runs only with `--ai`, for failed, slow, or SSL-expiring URLs. Set three variables in your environment, or in a `.env` file in the working folder. See [.env.example](.env.example).
-
-```bash
-export SITE_CHECKER_AI_BASE_URL=https://provider.example/v1
-export SITE_CHECKER_AI_API_KEY=your-key
-export SITE_CHECKER_AI_MODEL=your-model
-php bin/site-checker examples/urls.txt --ai
-```
-
-Use `--ai-dry-run` to print the payload rows and send nothing. Details are in [docs/ai-analysis.md](docs/ai-analysis.md).
-
-Example output from a local fake AI server, not a real provider:
-
-```text
-http://127.0.0.1:18080/missing	404	1 ms	http://127.0.0.1:18080/missing	ssl:-	failed
-Total: 1, success: 0, failed: 1, slow: 0, duration: 2 ms
-AI suggestion (can be wrong):
-Likely cause: the page is missing. Check the URL path.
-```
+- Checks URLs in parallel, follows redirects, retries connection failures, timeouts, and 5xx responses.
+- Failure reasons in every format: status, slowness, SSL expiry, connection error.
+- Reports as table, JSON, CSV, or JUnit XML, to stdout or a file.
+- Reads URLs from a file, from stdin, or from a sitemap.xml file or URL, including a sitemap index.
+- Expected status codes and a slow threshold per run.
+- Query strings and credentials are censored in reports. `--show-query` shows the query with secret-looking values still masked.
+- Optional `--block-private-networks` refuses hosts on private or reserved networks, including redirect targets.
+- Optional AI analysis of failed, slow, or expiring URLs. Off unless `--ai` is given, with a `--ai-dry-run` that prints the payload and sends nothing.
 
 ## Options
 
-| Option | Default | Meaning |
-| --- | --- | --- |
-| `--concurrency=N` | 5 | URLs checked at the same time, from 1 to 50. |
-| `--timeout=SECONDS` | 10 | Timeout per request, from 1 to 300. |
-| `--connect-timeout=SECONDS` | 5 | Connection timeout, from 1 to 60. |
-| `--max-redirects=N` | 5 | Redirects to follow, from 0 to 20. |
-| `--retries=N` | 0 | Retries for connection failures, timeouts, and 5xx answers, from 0 to 10. The delay grows between retries. |
-| `--method=GET\|HEAD` | GET | Request method. A HEAD answer of 405 is retried with GET, free of retry quota. |
-| `--expect-status=200,301` | below 400 | Status codes that count as success. Slow, SSL, and error failures still fail. |
-| `--max-time=MS` | none | Responses slower than this count as slow and failed. |
-| `--format=FORMAT` | table | `table`, `json`, `csv`, or `junit`. |
-| `--json` | off | Same as `--format=json`. |
-| `--output=FILE` | stdout | Write the report to a file. |
-| `--ssl-warn-days=N` | 14 | Fail when the SSL certificate has N days or fewer left. Unknown expiry does not fail. |
-| `--sitemap=FILE\|URL` | none | Read page URLs from a sitemap.xml file or URL. |
-| `--sitemap-max-urls=N` | 5000 | Most URLs to take from a sitemap, up to 50000. |
-| `--show-query` | off | Show query strings in reports. Secret-looking values stay masked. |
-| `--block-private-networks` | off | Refuse hosts that resolve to private or reserved addresses. |
-| `--config=FILE` | none | JSON config file. Priority: CLI, then environment, then config file, then defaults. |
-| `--ai` | off | Ask an AI provider about problem URLs. |
-| `--ai-dry-run` | off | Print the AI payload and send nothing. Works without `--ai`. |
-| `--ai-language=en\|id` | en | AI answer language. |
-| `--ai-timeout=SECONDS` | 30 | AI request timeout, from 1 to 300. |
-| `--quiet` | off | Hide the summary line in table format. |
-| `--no-color` | off | Disable colors. Colors only appear on a terminal anyway. |
-| `--help` | | Show help. |
-| `--version` | | Show the version. |
+| Option |Meaning |
+|---|---|
+| `--concurrency=N` | URLs checked at the same time, 1 to 50. Default 5 |
+| `--timeout=SECONDS` | Timeout per URL. Default 10 |
+| `--connect-timeout=SECONDS` | Connection timeout. Default 5 |
+| `--max-redirects=N` | Redirects to follow. Default 5 |
+| `--retries=N` | Retries for connection failures, timeouts, and 5xx. Default 0 |
+| `--method=GET\|HEAD` | Request method. HEAD falls back to GET on 405. Default GET |
+| `--expect-status=200,301` | Status codes that count as success. Default: below 400 |
+| `--max-time=MS` | Mark responses slower than this as slow and failed |
+| `--format=table\|json\|csv\|junit` | Report format. Default table |
+| `--json` | Same as `--format=json` |
+| `--output=FILE` | Write the report to a file instead of stdout |
+| `--ssl-warn-days=N` | Fail when the certificate has N days or fewer left. Default 14 |
+| `--sitemap=FILE\|URL` | Read page URLs from a sitemap |
+| `--sitemap-max-urls=N` | Most URLs to take from a sitemap. Default 5000 |
+| `--show-query` | Show query strings in reports, secrets still masked |
+| `--block-private-networks` | Refuse hosts on private or reserved networks |
+| `--config=FILE` | JSON config file. CLI options win over config values |
+| `--ai` | Ask an AI provider about failed, slow, or expiring URLs |
+| `--ai-dry-run` | Print the AI payload and send nothing |
+| `--ai-language=en\|id` | AI answer language. Default en |
+| `--ai-timeout=SECONDS` | AI request timeout. Default 30 |
+| `--quiet` | Hide the summary line in table format |
+| `--no-color` | Disable colors. The `NO_COLOR` variable does the same |
+| `--help` | Show help |
+| `--version` | Show the version |
 
-Query strings and URL credentials are masked in every report unless `--show-query` is given. Colors are off when output is piped or written with `--output`, and with `--no-color` or `NO_COLOR`.
+## Configuration
 
-## Output formats and exit codes
+A JSON config file holds the same options as the command line. CLI options win. See `examples/site-checker.json`:
 
-Table output shows the URL, status, response time, final URL after redirects, SSL days left, and the result. JSON and CSV rows have the fields `url`, `final_url`, `status`, `time_ms`, `error`, `attempts`, `ssl_days_remaining`, `result`, and `slow`; JSON also has a `summary` object. JUnit XML has one test case per URL, for CI tools.
-
-Exit code 0 means every check passed. Exit code 1 means at least one check failed, was slow, or has an expiring SSL certificate. Exit code 2 means bad input or a bad option. An AI failure never changes the exit code.
-
-## Running tests
-
-```bash
-composer install
-vendor/bin/phpunit
-vendor/bin/phpstan analyse --memory-limit=1G
-vendor/bin/php-cs-fixer fix --dry-run --diff
+```json
+{
+  "concurrency": 10,
+  "retries": 1,
+  "expectStatus": [200],
+  "maxTime": 2000
+}
 ```
 
-Tests use a local PHP server and a local fake AI server. They do not use the internet.
+Real environment variables set the same options. A `.env` file in the working folder is read only for the three AI variables below, so running in someone else's folder cannot change other settings.
 
-## More
+### AI analysis
 
-- [Usage examples](docs/usage.md) for cron, GitHub Actions, and sitemaps
-- [Configuration](docs/configuration.md) for every config key and environment variable
-- [AI analysis](docs/ai-analysis.md) for setup, data sent, and privacy
-- [Architecture](docs/architecture.md) for how the code is split
-- [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), [Changelog](CHANGELOG.md), [MIT license](LICENSE)
+AI analysis is off by default and runs only with `--ai`. No provider, base URL, or model is built in, and none of them can come from the JSON config. Set all three in the environment, or in a `.env` file in the working folder:
+
+```bash
+SITE_CHECKER_AI_BASE_URL=https://api.example.com/v1
+SITE_CHECKER_AI_API_KEY=your-key-here
+SITE_CHECKER_AI_MODEL=your-model-name
+```
+
+The base URL must use https, except on localhost. The three values are read as one set from a single source, environment first, so a key is never sent to a base URL from another source. Never pass the API key as a CLI argument. Only failed, slow, or expiring URLs are sent, with query strings censored. Run `--ai-dry-run` first to see the exact payload. Details in `docs/ai-analysis.md`.
+
+## Exit codes
+
+
+
+## Security
+
+Query strings and credentials are censored in reports. `--show-query` shows the query with secret-looking values still masked. `--block-private-networks` refuses hosts on private or reserved networks, including redirect targets; it is a guard rail, not a firewall. AI analysis is off unless `--ai` is given, and the API key is never a CLI argument. Run `--ai-dry-run` first to see the exact payload.
+
+## Known limits
+
+- Checks status and timing only. Page content is not inspected, so a 200 page with wrong content passes.
+- `Retry-After` on 429 responses is not honored; retries use the same timeout each time.
+- `--block-private-networks` is a guard rail, not a firewall. DNS rebinding between check and request is not fully prevented.
+- Sitemap indexes are followed one level deep.
+- AI analysis needs an OpenAI-compatible provider you supply. There is no built-in provider or key.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
