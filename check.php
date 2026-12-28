@@ -4,72 +4,13 @@ declare(strict_types=1);
 
 function usage(): void
 {
-    fwrite(STDERR, "Usage: php check.php [urls.txt] [--timeout=SECONDS]\n");
-}
-
-function checkWithCurl(string $url, int $timeout): ?int
-{
-    $handle = curl_init($url);
-    if ($handle === false) {
-        return null;
-    }
-
-    $options = [
-        CURLOPT_RETURNTRANSFER => false,
-        CURLOPT_WRITEFUNCTION => static fn ($ch, string $data): int => strlen($data),
-        CURLOPT_FOLLOWLOCATION => false,
-        CURLOPT_TIMEOUT => $timeout,
-        CURLOPT_CONNECTTIMEOUT => $timeout,
-        CURLOPT_USERAGENT => 'php-site-checker',
-    ];
-
-    $proxy = getenv('https_proxy') ?: getenv('HTTPS_PROXY') ?: getenv('http_proxy') ?: getenv('HTTP_PROXY');
-    if (is_string($proxy) && $proxy !== '') {
-        $options[CURLOPT_PROXY] = $proxy;
-    }
-
-    curl_setopt_array($handle, $options);
-    $ok = curl_exec($handle);
-    $status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
-    curl_close($handle);
-
-    if ($ok === false || $status === 0) {
-        return null;
-    }
-
-    return $status;
-}
-
-function checkWithStreams(string $url, int $timeout): ?int
-{
-    $context = stream_context_create([
-        'http' => [
-            'method' => 'GET',
-            'timeout' => $timeout,
-            'ignore_errors' => true,
-            'follow_location' => 0,
-            'header' => "User-Agent: php-site-checker\r\n",
-        ],
-        'ssl' => [
-            'verify_peer' => true,
-            'verify_peer_name' => true,
-        ],
-    ]);
-
-    $headers = @get_headers($url, false, $context);
-    if ($headers === false || !isset($headers[0])) {
-        return null;
-    }
-
-    if (preg_match('#^HTTP/\S+\s+(\d{3})#', $headers[0], $matches) !== 1) {
-        return null;
-    }
-
-    return (int) $matches[1];
+    fwrite(STDERR, "Usage: php check.php [urls.txt] [--timeout=SECONDS] [--concurrency=N] [--json]\n");
 }
 
 $file = 'urls.txt';
 $timeout = 10;
+$concurrency = 5;
+$json = false;
 
 foreach (array_slice($argv, 1) as $arg) {
     if (str_starts_with($arg, '--timeout=')) {
@@ -78,6 +19,14 @@ foreach (array_slice($argv, 1) as $arg) {
             fwrite(STDERR, "Timeout must be at least 1 second.\n");
             exit(2);
         }
+    } elseif (str_starts_with($arg, '--concurrency=')) {
+        $concurrency = (int) substr($arg, strlen('--concurrency='));
+        if ($concurrency < 1) {
+            fwrite(STDERR, "Concurrency must be at least 1.\n");
+            exit(2);
+        }
+    } elseif ($arg === '--json') {
+        $json = true;
     } elseif ($arg === '-h' || $arg === '--help') {
         usage();
         exit(0);
@@ -88,6 +37,11 @@ foreach (array_slice($argv, 1) as $arg) {
     } else {
         $file = $arg;
     }
+}
+
+if (!function_exists('curl_multi_init')) {
+    fwrite(STDERR, "The cURL extension is required.\n");
+    exit(2);
 }
 
 if (!is_readable($file)) {
@@ -115,25 +69,138 @@ if ($urls === []) {
     exit(2);
 }
 
-$useCurl = function_exists('curl_init');
-$failed = 0;
+$results = [];
+$queue = [];
 
-foreach ($urls as $url) {
-    $start = microtime(true);
-    $status = $useCurl ? checkWithCurl($url, $timeout) : checkWithStreams($url, $timeout);
-    $elapsedMs = (int) round((microtime(true) - $start) * 1000);
-
-    if ($status === null) {
-        $failed++;
-        printf("%s\tFAILED\t%d ms\n", $url, $elapsedMs);
+foreach ($urls as $index => $url) {
+    $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+    $host = parse_url($url, PHP_URL_HOST);
+    if (!in_array($scheme, ['http', 'https'], true) || !is_string($host) || $host === '') {
+        $results[$index] = [
+            'url' => $url,
+            'final_url' => $url,
+            'status' => null,
+            'time_ms' => 0,
+            'error' => 'Only http and https URLs are allowed.',
+        ];
         continue;
     }
+    $queue[] = $index;
+}
 
-    if ($status >= 400) {
-        $failed++;
+$proxy = getenv('https_proxy') ?: getenv('HTTPS_PROXY') ?: getenv('http_proxy') ?: getenv('HTTP_PROXY');
+
+$multi = curl_multi_init();
+$active = [];
+$next = 0;
+
+$addHandle = static function () use (&$next, &$active, $queue, $urls, $timeout, $proxy, $multi): bool {
+    if ($next >= count($queue)) {
+        return false;
     }
 
-    printf("%s\t%d\t%d ms\n", $url, $status, $elapsedMs);
+    $index = $queue[$next];
+    $next++;
+
+    $handle = curl_init($urls[$index]);
+    if ($handle === false) {
+        return true;
+    }
+
+    $options = [
+        CURLOPT_RETURNTRANSFER => false,
+        CURLOPT_WRITEFUNCTION => static fn ($ch, string $data): int => strlen($data),
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS => 5,
+        CURLOPT_TIMEOUT => $timeout,
+        CURLOPT_CONNECTTIMEOUT => $timeout,
+        CURLOPT_USERAGENT => 'php-site-checker',
+    ];
+
+    if (is_string($proxy) && $proxy !== '') {
+        $host = strtolower((string) parse_url($urls[$index], PHP_URL_HOST));
+        $noProxy = getenv('no_proxy') ?: getenv('NO_PROXY') ?: '';
+        $skipProxy = false;
+        foreach (explode(',', (string) $noProxy) as $entry) {
+            $entry = strtolower(trim($entry));
+            if ($entry !== '' && ($host === $entry || str_ends_with($host, '.' . ltrim($entry, '.')))) {
+                $skipProxy = true;
+                break;
+            }
+        }
+        if (!$skipProxy) {
+            $options[CURLOPT_PROXY] = $proxy;
+        }
+    }
+
+    curl_setopt_array($handle, $options);
+    curl_multi_add_handle($multi, $handle);
+    $active[(int) $handle] = [$index, $handle];
+
+    return true;
+};
+
+while (count($active) < $concurrency && $addHandle()) {
+}
+
+do {
+    $status = curl_multi_exec($multi, $running);
+    if ($status !== CURLM_OK) {
+        break;
+    }
+
+    while ($info = curl_multi_info_read($multi)) {
+        $handle = $info['handle'];
+        [$index] = $active[(int) $handle];
+        unset($active[(int) $handle]);
+
+        $httpStatus = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+        $finalUrl = (string) curl_getinfo($handle, CURLINFO_EFFECTIVE_URL);
+        $timeMs = (int) round((float) curl_getinfo($handle, CURLINFO_TOTAL_TIME) * 1000);
+        $error = $info['result'] !== CURLE_OK ? curl_error($handle) : null;
+
+        if ($error === '') {
+            $error = 'Request failed.';
+        }
+
+        $results[$index] = [
+            'url' => $urls[$index],
+            'final_url' => $finalUrl !== '' ? $finalUrl : $urls[$index],
+            'status' => $httpStatus > 0 ? $httpStatus : null,
+            'time_ms' => $timeMs,
+            'error' => $error,
+        ];
+
+        curl_multi_remove_handle($multi, $handle);
+        curl_close($handle);
+
+        while (count($active) < $concurrency && $addHandle()) {
+        }
+    }
+
+    if ($running > 0) {
+        curl_multi_select($multi, 1.0);
+    }
+} while ($running > 0 || $active !== []);
+
+curl_multi_close($multi);
+ksort($results);
+$results = array_values($results);
+
+$failed = 0;
+foreach ($results as $result) {
+    if ($result['error'] !== null || $result['status'] === null || $result['status'] >= 400) {
+        $failed++;
+    }
+}
+
+if ($json) {
+    echo json_encode($results, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
+} else {
+    foreach ($results as $result) {
+        $statusText = $result['status'] === null ? 'FAILED' : (string) $result['status'];
+        printf("%s\t%s\t%d ms\t%s\n", $result['url'], $statusText, $result['time_ms'], $result['final_url']);
+    }
 }
 
 exit($failed > 0 ? 1 : 0);
