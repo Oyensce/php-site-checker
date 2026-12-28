@@ -27,6 +27,13 @@ final readonly class Config
         public int $sslWarnDays = 30,
         public bool $quiet = false,
         public bool $noColor = false,
+        public bool $ai = false,
+        public bool $aiDryRun = false,
+        public string $aiLanguage = 'en',
+        public int $aiTimeoutSeconds = 30,
+        public ?string $aiBaseUrl = null,
+        public ?string $aiApiKey = null,
+        public ?string $aiModel = null,
     ) {
         $this->validate();
     }
@@ -36,13 +43,16 @@ final readonly class Config
      *
      * @param array<string, mixed> $fileValues
      * @param array<string, mixed> $cliValues
+     * @param array<string, mixed> $environmentValues
      */
-    public static function fromValues(array $fileValues, array $cliValues): self
+    public static function fromValues(array $fileValues, array $cliValues, array $environmentValues = []): self
     {
-        $values = array_merge($fileValues, $cliValues);
+        // Priority: CLI options, then environment, then config file, then defaults.
+        $values = array_merge($fileValues, $environmentValues, $cliValues);
         $knownKeys = [
             'concurrency', 'timeout', 'connectTimeout', 'maxRedirects', 'retries', 'method',
             'expectStatus', 'maxTime', 'format', 'output', 'sslWarnDays', 'quiet', 'noColor',
+            'ai', 'aiDryRun', 'aiLanguage', 'aiTimeout', 'aiBaseUrl', 'aiApiKey', 'aiModel',
         ];
         foreach (array_keys($values) as $key) {
             if (!in_array($key, $knownKeys, true)) {
@@ -66,6 +76,13 @@ final readonly class Config
             sslWarnDays: self::readInt($values, 'sslWarnDays', 30),
             quiet: self::readBool($values, 'quiet'),
             noColor: self::readBool($values, 'noColor'),
+            ai: self::readBool($values, 'ai'),
+            aiDryRun: self::readBool($values, 'aiDryRun'),
+            aiLanguage: strtolower(self::readString($values, 'aiLanguage', 'en')),
+            aiTimeoutSeconds: self::readInt($values, 'aiTimeout', 30),
+            aiBaseUrl: self::readNullableString($values, 'aiBaseUrl'),
+            aiApiKey: self::readNullableString($values, 'aiApiKey'),
+            aiModel: self::readNullableString($values, 'aiModel'),
         );
     }
 
@@ -99,6 +116,12 @@ final readonly class Config
         }
         if ($this->sslWarnDays < 0) {
             throw new InvalidArgumentException('--ssl-warn-days must be 0 or more.');
+        }
+        if (!in_array($this->aiLanguage, ['en', 'id'], true)) {
+            throw new InvalidArgumentException('--ai-language must be en or id.');
+        }
+        if ($this->aiTimeoutSeconds < 1) {
+            throw new InvalidArgumentException('--ai-timeout must be at least 1 second.');
         }
         foreach ($this->expectStatus as $statusCode) {
             if ($statusCode < 100 || $statusCode > 599) {

@@ -22,7 +22,7 @@ final class CliIntegrationTest extends TestCase
         self::$baseUrl = "http://127.0.0.1:{$port}";
         $rootPath = dirname(__DIR__, 2);
         $process = proc_open(
-            [PHP_BINARY, '-S', "127.0.0.1:{$port}", $rootPath . '/tests/Fixtures/router.php'],
+            [PHP_BINARY, '-S', "127.0.0.1:{$port}", $rootPath . '/tests/Fixtures/server.php'],
             [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             self::$serverPipes,
             $rootPath,

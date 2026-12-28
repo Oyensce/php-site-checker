@@ -21,12 +21,14 @@ final class ArgumentParser
         'format' => 'format',
         'output' => 'output',
         'ssl-warn-days' => 'sslWarnDays',
+        'ai-language' => 'aiLanguage',
+        'ai-timeout' => 'aiTimeout',
         'config' => 'config',
     ];
 
     /** @var list<string> */
     private const INT_OPTIONS = [
-        'concurrency', 'timeout', 'connectTimeout', 'maxRedirects', 'retries', 'maxTime', 'sslWarnDays',
+        'concurrency', 'timeout', 'connectTimeout', 'maxRedirects', 'retries', 'maxTime', 'sslWarnDays', 'aiTimeout',
     ];
 
     /**
@@ -57,6 +59,10 @@ final class ArgumentParser
                 $options['quiet'] = true;
             } elseif ($argument === '--no-color') {
                 $options['noColor'] = true;
+            } elseif ($argument === '--ai') {
+                $options['ai'] = true;
+            } elseif ($argument === '--ai-dry-run') {
+                $options['aiDryRun'] = true;
             } elseif (str_starts_with($argument, '--')) {
                 $optionText = substr($argument, 2);
                 $equalsPosition = strpos($optionText, '=');

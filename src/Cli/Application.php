@@ -5,9 +5,14 @@ declare(strict_types=1);
 namespace Oyensce\SiteChecker\Cli;
 
 use InvalidArgumentException;
+use Oyensce\SiteChecker\Analysis\AnalysisClient;
+use Oyensce\SiteChecker\Analysis\OpenAiCompatibleClient;
+use Oyensce\SiteChecker\Analysis\PromptBuilder;
+use Oyensce\SiteChecker\Analysis\Redactor;
 use Oyensce\SiteChecker\Check\Checker;
 use Oyensce\SiteChecker\Config\Config;
 use Oyensce\SiteChecker\Config\ConfigLoader;
+use Oyensce\SiteChecker\Config\EnvironmentFile;
 use Oyensce\SiteChecker\Http\CurlMultiClient;
 use Oyensce\SiteChecker\Input\UrlListReader;
 use Oyensce\SiteChecker\Report\CsvReporter;
@@ -25,6 +30,10 @@ final class Application
         private readonly ConfigLoader $configLoader = new ConfigLoader(),
         private readonly UrlListReader $urlListReader = new UrlListReader(),
         private readonly Checker $checker = new Checker(new CurlMultiClient()),
+        private readonly EnvironmentFile $environmentFile = new EnvironmentFile(),
+        private readonly PromptBuilder $promptBuilder = new PromptBuilder(),
+        private readonly AnalysisClient $analysisClient = new OpenAiCompatibleClient(),
+        private readonly Redactor $redactor = new Redactor(),
     ) {}
 
     /**
@@ -51,7 +60,10 @@ final class Application
             $fileValues = $parsed['configPath'] === null
                 ? []
                 : $this->configLoader->load($parsed['configPath']);
-            $config = Config::fromValues($fileValues, $parsed['options']);
+            $environmentValues = $this->environmentFile->configValues(
+                $this->environmentFile->load(getcwd() . '/.env'),
+            );
+            $config = Config::fromValues($fileValues, $parsed['options'], $environmentValues);
 
             $inputPath = $parsed['inputPath'];
             if ($inputPath === null && stream_isatty($stdinStream)) {
@@ -75,6 +87,8 @@ final class Application
                 fwrite($stdoutStream, $report);
             }
 
+            $this->runAiAnalysis($outcome['results'], $config, $stdoutStream, $stderrStream);
+
             return $outcome['summary']['failed'] > 0
                 ? ExitCode::Failure->value
                 : ExitCode::Success->value;
@@ -83,6 +97,51 @@ final class Application
 
             return ExitCode::Usage->value;
         }
+    }
+
+
+    /**
+     * @param list<\Oyensce\SiteChecker\Check\CheckResult> $results
+     * @param resource $stdoutStream
+     * @param resource $stderrStream
+     */
+    private function runAiAnalysis(array $results, Config $config, mixed $stdoutStream, mixed $stderrStream): void
+    {
+        if (!$config->ai && !$config->aiDryRun) {
+            return;
+        }
+        // Machine-readable formats keep stdout parseable; analysis goes to stderr.
+        $analysisStream = $config->format === 'table' && $config->outputPath === null
+            ? $stdoutStream
+            : $stderrStream;
+        $payload = $this->promptBuilder->build($results, $config);
+        if ($payload === null) {
+            fwrite($analysisStream, "AI analysis: no failed, slow, or expiring URLs, so no AI request was sent.\n");
+
+            return;
+        }
+        if ($config->aiDryRun) {
+            $payloadJson = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+            fwrite($analysisStream, "AI dry run, nothing was sent. Payload:\n"
+                . ($payloadJson === false ? '{}' : $payloadJson) . "\n");
+
+            return;
+        }
+        if ($config->aiBaseUrl === null || $config->aiApiKey === null || $config->aiModel === null) {
+            fwrite($stderrStream, 'Warning: AI analysis skipped. Set SITE_CHECKER_AI_BASE_URL, '
+                . "SITE_CHECKER_AI_API_KEY, and SITE_CHECKER_AI_MODEL.\n");
+
+            return;
+        }
+        try {
+            $reply = $this->analysisClient->analyze($payload, $config);
+        } catch (\RuntimeException $exception) {
+            fwrite($stderrStream, 'Warning: AI analysis unavailable. ' . $exception->getMessage() . "\n");
+
+            return;
+        }
+        fwrite($analysisStream, "AI suggestion (can be wrong):\n"
+            . $this->redactor->stripControlCharacters($reply) . "\n");
     }
 
     private function reporterFor(string $format): Reporter
@@ -124,6 +183,11 @@ final class Application
           --output=FILE       Write the report to a file instead of stdout.
           --ssl-warn-days=N   Fail when the SSL certificate has N days or fewer left. Default 30.
           --config=FILE       JSON config file. CLI options win over config values.
+          --ai                Ask an AI provider about failed, slow, or expiring URLs.
+          --ai-dry-run        Print the AI payload and send nothing.
+          --ai-language=en|id AI answer language. Default en.
+          --ai-timeout=SECONDS
+                              AI request timeout. Default 30.
           --quiet             Hide the summary line in table format.
           --no-color          Disable colors. The NO_COLOR variable does the same.
           --help              Show this help.

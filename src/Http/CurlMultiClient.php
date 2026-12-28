@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Oyensce\SiteChecker\Http;
 
 use CurlHandle;
+use Oyensce\SiteChecker\Check\CertificateInspector;
 use Oyensce\SiteChecker\Check\CheckResult;
 use Oyensce\SiteChecker\Check\CheckStatus;
 use Oyensce\SiteChecker\Config\Config;
@@ -14,7 +15,10 @@ final class CurlMultiClient implements HttpClient
     // Bodies are discarded; the cap only stops a huge response from eating memory and time.
     private const MAX_RESPONSE_BYTES = 1048576;
 
-    public function __construct(private readonly RetryPolicy $retryPolicy = new RetryPolicy()) {}
+    public function __construct(
+        private readonly RetryPolicy $retryPolicy = new RetryPolicy(),
+        private readonly CertificateInspector $certificateInspector = new CertificateInspector(),
+    ) {}
 
     public function checkUrls(array $urls, Config $config): array
     {
@@ -212,32 +216,15 @@ final class CurlMultiClient implements HttpClient
             responseTimeMs: $responseTimeMs,
             error: $error,
             attempts: 1,
-            sslDaysRemaining: $this->readSslDaysRemaining($handle, $finalUrl !== '' ? $finalUrl : $url),
+            sslDaysRemaining: $this->certificateInspector->daysRemaining(
+                curl_getinfo($handle, CURLINFO_CERTINFO),
+                $finalUrl !== '' ? $finalUrl : $url,
+            ),
             status: CheckStatus::Ok,
             isSlow: false,
         );
     }
 
-    private function readSslDaysRemaining(CurlHandle $handle, string $finalUrl): ?int
-    {
-        if (strtolower((string) parse_url($finalUrl, PHP_URL_SCHEME)) !== 'https') {
-            return null;
-        }
-        $certInfo = curl_getinfo($handle, CURLINFO_CERTINFO);
-        if (!isset($certInfo[0])) {
-            return null;
-        }
-        $expireDate = $certInfo[0]['Expire date'] ?? null;
-        if (!is_string($expireDate)) {
-            return null;
-        }
-        $expireTimestamp = strtotime($expireDate);
-        if ($expireTimestamp === false) {
-            return null;
-        }
-
-        return (int) floor(($expireTimestamp - time()) / 86400);
-    }
 
     private function withAttemptCount(CheckResult $result, int $attempts): CheckResult
     {
