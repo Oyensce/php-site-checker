@@ -1,15 +1,19 @@
-<img src="docs/assets/logo.svg#gh-light-mode-only" alt="php-site-checker logo" width="96" height="96">
-<img src="docs/assets/logo-dark.svg#gh-dark-mode-only" alt="php-site-checker logo" width="96" height="96">
+<p align="center">
+  <img src="docs/assets/logo.svg#gh-light-mode-only" alt="php-site-checker logo" width="88" height="88">
+  <img src="docs/assets/logo-dark.svg#gh-dark-mode-only" alt="php-site-checker logo" width="88" height="88">
+</p>
 
-# php-site-checker
+<h1 align="center">php-site-checker</h1>
 
-Checks HTTP status and response time for a list of URLs, and fails the run when a page is down, slow, or close to SSL expiry.
+<p align="center">Checks HTTP status and response time for a list of URLs, and fails the run when a page is down, slow, or close to SSL expiry.</p>
 
-![PHP](https://img.shields.io/badge/PHP-8.3%2B-777bb4?style=flat)
-![License](https://img.shields.io/badge/license-MIT-green?style=flat)
-![Release](https://img.shields.io/badge/release-v3.1.0-blue?style=flat)
+<p align="center">
+  ![PHP](https://img.shields.io/badge/PHP-8.3%2B-777bb4?style=flat) ![License](https://img.shields.io/badge/license-MIT-green?style=flat) ![Release](https://img.shields.io/badge/release-v3.1.0-blue?style=flat)
+</p>
 
-<img src="docs/assets/php.svg" alt="PHP" width="32" height="32"> <img src="docs/assets/composer.svg" alt="Composer" width="32" height="32"> <img src="docs/assets/docker.svg" alt="Docker" width="32" height="32"> <img src="docs/assets/github-actions.svg" alt="GitHub Actions" width="32" height="32">
+| <img src="docs/assets/php.svg" alt="PHP logo" width="44" height="44"> | <img src="docs/assets/composer.svg" alt="Composer logo" width="44" height="44"> | <img src="docs/assets/docker.svg" alt="Docker logo" width="44" height="44"> | <img src="docs/assets/curl.svg" alt="cURL logo" width="44" height="44"> | <img src="docs/assets/github-actions.svg" alt="GitHub Actions logo" width="44" height="44"> |
+| :---: | :---: | :---: | :---: | :---: |
+| **PHP** | **Composer** | **Docker** | **cURL** | **GitHub Actions** |
 
 ## Example
 
@@ -20,12 +24,19 @@ php site-checker.phar urls.txt
 
 Real output (times vary):
 
+![Terminal output of php-site-checker checking two URLs: one ok with status 200, one failed with status 404](docs/assets/terminal-example.png)
+
+<details>
+<summary>Text output</summary>
+
 ```text
 https://example.com	200	480 ms	https://example.com/	ssl:755690d	ok
 https://example.com/missing-page	404	656 ms	https://example.com/missing-page	ssl:755690d	failed
   error: HTTP status 404
 Total: 2, success: 1, failed: 1, slow: 0, duration: 660 ms
 ```
+
+</details>
 
 Exit code was 1 because one check failed. The `ssl:` column shows certificate days left. The check fails at 14 days or fewer by default.
 
@@ -131,7 +142,23 @@ The base URL must use https, except on localhost. The three values are read as o
 
 ## Exit codes
 
+| Code | Meaning |
+|---|---|
+| 0 | Every check passed |
+| 1 | A check failed |
+| 2 | Bad input |
 
+Cron and CI can alert on a non-zero exit code.
+
+## Documentation
+
+- [Usage](docs/usage.md)
+- [Configuration](docs/configuration.md)
+- [AI analysis](docs/ai-analysis.md)
+- [Architecture](docs/architecture.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+- [Changelog](CHANGELOG.md)
 
 ## Security
 
