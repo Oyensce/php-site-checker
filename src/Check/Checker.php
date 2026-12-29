@@ -52,17 +52,7 @@ final class Checker
                 $result = $httpResults[$position] ?? null;
                 if (!$result instanceof CheckResult || $result->url !== $validUrl) {
                     // A missing or misaligned result is a failure, never a pass.
-                    $result = new CheckResult(
-                        url: $validUrl,
-                        finalUrl: $validUrl,
-                        statusCode: null,
-                        responseTimeMs: 0,
-                        error: 'Internal error while checking this URL.',
-                        attempts: 0,
-                        sslDaysRemaining: null,
-                        status: CheckStatus::Failed,
-                        isSlow: false,
-                    );
+                    $result = CheckResult::internalFailure($validUrl, $validUrl);
                 }
                 $resultsByIndex[$validIndexes[$position]] = $this->evaluate($result, $config);
             }

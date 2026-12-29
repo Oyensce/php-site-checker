@@ -161,17 +161,7 @@ final class CurlMultiClient implements HttpClient
      */
     private function internalFailureResult(CheckState $state): CheckResult
     {
-        return new CheckResult(
-            url: $state->url,
-            finalUrl: $state->currentUrl,
-            statusCode: null,
-            responseTimeMs: 0,
-            error: 'Internal error while checking this URL.',
-            attempts: 0,
-            sslDaysRemaining: null,
-            status: CheckStatus::Failed,
-            isSlow: false,
-        );
+        return CheckResult::internalFailure($state->url, $state->currentUrl);
     }
 
     /**

@@ -21,6 +21,23 @@ final readonly class CheckResult
         public ?string $failureReason = null,
     ) {}
 
+    // One construction for internal failures, so Checker and the HTTP client
+    // can never drift apart on what a failed internal result looks like.
+    public static function internalFailure(string $url, string $finalUrl): self
+    {
+        return new self(
+            url: $url,
+            finalUrl: $finalUrl,
+            statusCode: null,
+            responseTimeMs: 0,
+            error: 'Internal error while checking this URL.',
+            attempts: 0,
+            sslDaysRemaining: null,
+            status: CheckStatus::Failed,
+            isSlow: false,
+        );
+    }
+
     public function isSuccess(): bool
     {
         return $this->status === CheckStatus::Ok;
