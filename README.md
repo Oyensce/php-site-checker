@@ -3,12 +3,16 @@
 <p align="center">Checks HTTP status and response time for a list of URLs, and fails the run when a page is down, slow, or close to SSL expiry.</p>
 
 <p align="center">
-  ![PHP](https://img.shields.io/badge/PHP-8.3%2B-777bb4?style=flat) ![License](https://img.shields.io/badge/license-MIT-green?style=flat) ![Release](https://img.shields.io/badge/release-v3.1.0-blue?style=flat)
+  <a href="https://www.php.net"><img alt="PHP 8.3+" src="https://img.shields.io/badge/PHP-8.3%2B-777bb4?style=flat"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green?style=flat"></a>
+  <a href="https://github.com/Oyensce/php-site-checker/releases/tag/v3.1.0"><img alt="Release v3.1.0" src="https://img.shields.io/badge/release-v3.1.0-blue?style=flat"></a>
 </p>
 
-| <img src="docs/assets/php.svg" alt="PHP logo" width="44" height="44"> | <img src="docs/assets/composer.svg" alt="Composer logo" width="44" height="44"> | <img src="docs/assets/docker.svg" alt="Docker logo" width="44" height="44"> | <img src="docs/assets/curl.svg" alt="cURL logo" width="44" height="44"> | <img src="docs/assets/github-actions.svg" alt="GitHub Actions logo" width="44" height="44"> |
-| :---: | :---: | :---: | :---: | :---: |
-| **PHP** | **Composer** | **Docker** | **cURL** | **GitHub Actions** |
+<p align="center">
+  <img src="docs/assets/php.svg" alt="PHP logo" title="PHP" width="44" height="44" hspace="10"> <img src="docs/assets/composer.svg" alt="Composer logo" title="Composer" width="44" height="44" hspace="10"> <img src="docs/assets/docker.svg" alt="Docker logo" title="Docker" width="44" height="44" hspace="10"> <img src="docs/assets/curl.svg" alt="cURL logo" title="cURL" width="44" height="44" hspace="10"> <img src="docs/assets/github-actions.svg" alt="GitHub Actions logo" title="GitHub Actions" width="44" height="44" hspace="10">
+</p>
+
+<p align="center"><sub>PHP &middot; Composer &middot; Docker &middot; cURL &middot; GitHub Actions</sub></p>
 
 ## Example
 
