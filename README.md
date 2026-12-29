@@ -1,8 +1,3 @@
-<p align="center">
-  <img src="docs/assets/logo.svg#gh-light-mode-only" alt="php-site-checker logo" width="88" height="88">
-  <img src="docs/assets/logo-dark.svg#gh-dark-mode-only" alt="php-site-checker logo" width="88" height="88">
-</p>
-
 <h1 align="center">php-site-checker</h1>
 
 <p align="center">Checks HTTP status and response time for a list of URLs, and fails the run when a page is down, slow, or close to SSL expiry.</p>
